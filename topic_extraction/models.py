@@ -70,3 +70,68 @@ class ArticleEmbedding(models.Model):
 
     def __str__(self):
         return f'{self.platform}/{self.article_id}'
+
+
+class ArticleSimilarity(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    platform = models.CharField(max_length=100)
+    article_id = models.CharField(max_length=255)
+    language = models.CharField(max_length=10)
+    vector = models.JSONField()
+    model_name = models.CharField(max_length=200)
+    method = models.CharField(max_length=100)
+    has_title = models.BooleanField(default=False)
+    group = models.CharField(max_length=255, null=True, blank=True)
+    title_key = models.CharField(max_length=64, null=True, blank=True)
+    title_key_version = models.PositiveSmallIntegerField(null=True, blank=True)
+    computed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('platform', 'article_id')]
+        indexes = [
+            models.Index(fields=['platform', 'language', 'model_name', 'method']),
+        ]
+        ordering = ['-computed_at']
+
+    def __str__(self):
+        return f'{self.platform}/{self.article_id}'
+
+
+class SimilarityProfile(models.Model):
+    INPUT_TITLE_BODY = 'title+body'
+    INPUT_BODY = 'body'
+    INPUT_CHOICES = [
+        (INPUT_TITLE_BODY, 'Title and body'),
+        (INPUT_BODY, 'Body only'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100, unique=True)
+    language = models.CharField(max_length=10)
+    model_name = models.CharField(max_length=200)
+    method = models.CharField(max_length=100)
+    input_form = models.CharField(max_length=20, choices=INPUT_CHOICES)
+    mean = models.JSONField()
+    components = models.JSONField(default=list)
+    standard_titles = models.JSONField(default=list)
+    title_key_version = models.PositiveSmallIntegerField()
+    excluded_titles = models.JSONField(default=list)
+    clause_centroids = models.JSONField(default=list)
+    calibration = models.JSONField(default=dict)
+    default_percentile = models.CharField(max_length=10, null=True, blank=True)
+    corpus_summary = models.JSONField(default=dict)
+    is_active = models.BooleanField(default=False)
+    reviewed_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['language', 'model_name', 'method'],
+                condition=models.Q(is_active=True),
+                name='one_active_similarity_profile',
+            ),
+        ]
+
+    def __str__(self):
+        return self.name

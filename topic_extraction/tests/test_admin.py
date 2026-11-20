@@ -2,7 +2,7 @@ from django.contrib.admin.sites import site
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
-from topic_extraction.models import Topic
+from topic_extraction.models import Topic, ArticleSimilarity, SimilarityProfile
 
 
 class TopicAdminTest(TestCase):
@@ -75,3 +75,31 @@ class ArticleEmbeddingAdminTest(TestCase):
         from topic_extraction.models import ArticleEmbedding
         admin_cls = site._registry[ArticleEmbedding]
         self.assertFalse(admin_cls.has_delete_permission(None))
+
+
+class SimilarityAdminTest(TestCase):
+    def test_both_registered_read_only_no_add_no_delete(self):
+        for model in (ArticleSimilarity, SimilarityProfile):
+            self.assertIn(model, site._registry)
+            admin_cls = site._registry[model]
+            self.assertFalse(admin_cls.has_add_permission(None))
+            self.assertFalse(admin_cls.has_delete_permission(None))
+
+    def test_profile_admin_hides_vectors(self):
+        admin_cls = site._registry[SimilarityProfile]
+        shown = set(admin_cls.fields) | set(admin_cls.readonly_fields)
+        for name in ('mean', 'components', 'clause_centroids'):
+            self.assertNotIn(name, shown)
+        self.assertEqual(admin_cls.list_display, (
+            'name', 'language', 'model_name', 'method', 'input_form',
+            'is_active', 'default_percentile', 'reviewed_at',
+        ))
+        obj = SimilarityProfile(
+            name='x', mean=[0.0], components=[[1.0], [2.0]],
+            standard_titles=[{'title': 't'}], excluded_titles=[],
+            clause_centroids=[{}, {}, {}],
+        )
+        self.assertEqual(admin_cls.components_count(obj), 2)
+        self.assertEqual(admin_cls.standard_titles_count(obj), 1)
+        self.assertEqual(admin_cls.excluded_titles_count(obj), 0)
+        self.assertEqual(admin_cls.clause_centroids_count(obj), 3)

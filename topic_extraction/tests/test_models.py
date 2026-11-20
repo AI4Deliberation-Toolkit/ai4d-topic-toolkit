@@ -2,7 +2,9 @@ import time
 import uuid
 from django.db import IntegrityError
 from django.test import TestCase
-from topic_extraction.models import Topic, ArticleTopic, ArticleEmbedding
+from topic_extraction.models import (
+    Topic, ArticleTopic, ArticleEmbedding, ArticleSimilarity, SimilarityProfile,
+)
 
 
 class TopicModelTest(TestCase):
@@ -208,3 +210,56 @@ class ArticleEmbeddingTest(TestCase):
             vector=[0.3], embedding_model_name='m1',
         )
         self.assertEqual(ArticleEmbedding.objects.count(), 3)
+
+
+def _similarity(**kw):
+    data = dict(platform='p', article_id='a1', language='en', vector=[0.1, 0.2],
+                model_name='m', method='full')
+    data.update(kw)
+    return ArticleSimilarity.objects.create(**data)
+
+
+class ArticleSimilarityModelTest(TestCase):
+    def test_unique_per_platform_article(self):
+        _similarity()
+        with self.assertRaises(IntegrityError):
+            _similarity()
+
+    def test_nullable_group_and_title_key(self):
+        obj = _similarity()
+        self.assertIsNone(obj.group)
+        self.assertIsNone(obj.title_key)
+        self.assertIsNone(obj.title_key_version)
+        self.assertFalse(obj.has_title)
+
+
+def _profile(**kw):
+    data = dict(name='n1', language='de', model_name='m', method='full',
+                input_form=SimilarityProfile.INPUT_BODY, mean=[0.0],
+                title_key_version=1)
+    data.update(kw)
+    return SimilarityProfile.objects.create(**data)
+
+
+class SimilarityProfileModelTest(TestCase):
+    def test_name_unique(self):
+        _profile()
+        with self.assertRaises(IntegrityError):
+            _profile(method='other')
+
+    def test_second_active_profile_refused(self):
+        _profile(name='a', is_active=True)
+        with self.assertRaises(IntegrityError):
+            _profile(name='b', is_active=True)
+
+    def test_active_profiles_for_different_methods_allowed(self):
+        _profile(name='a', is_active=True)
+        _profile(name='b', is_active=True, method='other')
+
+    def test_many_inactive_allowed(self):
+        _profile(name='a')
+        _profile(name='b')
+        self.assertEqual(SimilarityProfile.objects.filter(is_active=False).count(), 2)
+        p = SimilarityProfile.objects.get(name='a')
+        self.assertEqual(p.components, [])
+        self.assertEqual(p.calibration, {})
