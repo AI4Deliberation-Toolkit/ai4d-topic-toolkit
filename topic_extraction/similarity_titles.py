@@ -73,15 +73,17 @@ def _top_level_parentheticals(text: str) -> list[tuple[int, int]]:
 
 
 def _drop_cross_references(text: str, language: str) -> str:
-    """Remove a parenthetical that follows an article word + number (punctuation may
-    intervene) or that opens with an article word."""
+    """Remove a parenthetical that opens with an article word, or that follows an
+    article word + number (punctuation may intervene) while usable title text follows
+    it; a parenthetical that is itself the title is kept."""
     articles = _ARTICLE_WORDS[language]
     kept, pos = [], 0
     for start, end in _top_level_parentheticals(text):
         before = _NON_WORD_RE.sub(' ', text[:start]).split()
         inside = _NON_WORD_RE.sub(' ', text[start + 1:end - 1]).split()
         follows_article = (
-            len(before) >= 2 and before[-2] in articles and _is_number(before[-1], language))
+            len(before) >= 2 and before[-2] in articles and _is_number(before[-1], language)
+            and _is_usable(_NON_WORD_RE.sub(' ', text[end:]).split(), language))
         opens_with_article = inside[:1] and inside[0] in articles
         if follows_article or opens_with_article:
             kept.append(text[pos:start] + ' ')
