@@ -104,6 +104,11 @@ LLM_MODEL_NAME = config('LLM_MODEL_NAME', default='Qwen/Qwen2.5-3B-Instruct')
 EMBEDDING_THRESHOLD = float(config('EMBEDDING_THRESHOLD', default='0.35'))
 EMBEDDING_Z_THRESHOLD = float(config('EMBEDDING_Z_THRESHOLD', default='1.0'))
 
+# Similar articles v2 — full-text similarity vector (chunked-mean-v1).
+SIMILARITY_MODEL_NAME = config('SIMILARITY_MODEL_NAME', default=EMBEDDING_MODEL_NAME)
+SIMILARITY_PIECE_TOKENS = int(config('SIMILARITY_PIECE_TOKENS', default='120'))
+SIMILARITY_MAX_PIECES = int(config('SIMILARITY_MAX_PIECES', default='8'))
+
 # Topic extraction — language coverage
 TOPIC_LANGUAGES = ['en', 'el', 'de']
 DEFAULT_LANGUAGE = 'en'
