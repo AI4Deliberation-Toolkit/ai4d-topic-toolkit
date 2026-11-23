@@ -4,7 +4,9 @@ from rest_framework.response import Response
 
 from topic_extraction import pipeline
 from topic_extraction.models import ArticleTopic, Topic
-from topic_extraction.similarity import find_similar, SourceNotFoundError, UnknownTopicSlugError
+from topic_extraction.similarity import (
+    SimilarOptions, SourceNotFoundError, UnknownTopicSlugError, find_similar,
+)
 from topic_extraction.taxonomy import get_topics_for_listing
 from topic_extraction.taxonomy_data import TAXONOMY_VERSION
 
@@ -187,7 +189,8 @@ class ArticleSimilarityView(views.APIView):
         topic_slug = request.query_params.get('topic_slug') or None
 
         try:
-            results = find_similar(platform, article_id, k=k, topic_slug=topic_slug)
+            similar = find_similar(
+                platform, article_id, SimilarOptions(k=k, topic_slug=topic_slug))
         except SourceNotFoundError:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
         except UnknownTopicSlugError as e:
@@ -196,6 +199,7 @@ class ArticleSimilarityView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        results = similar.results
         return Response({
             'platform': platform,
             'article_id': article_id,

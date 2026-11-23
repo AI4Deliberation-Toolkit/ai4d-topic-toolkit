@@ -280,18 +280,18 @@ class ArticleSimilarityViewTest(TestCase):
     def setUp(self):
         call_command('seed_taxonomy')
         # Source + 2 candidates in opengov/en bucket.
-        from topic_extraction.models import ArticleEmbedding
-        ArticleEmbedding.objects.create(
+        from topic_extraction.models import ArticleSimilarity
+        ArticleSimilarity.objects.create(
             platform='opengov', article_id='src', language='en',
-            vector=[1.0, 0.0], embedding_model_name='mpnet',
+            vector=[1.0, 0.0], model_name='mpnet', method='m1',
         )
-        ArticleEmbedding.objects.create(
+        ArticleSimilarity.objects.create(
             platform='opengov', article_id='c1', language='en',
-            vector=[0.9, 0.1], embedding_model_name='mpnet',
+            vector=[0.9, 0.1], model_name='mpnet', method='m1',
         )
-        ArticleEmbedding.objects.create(
+        ArticleSimilarity.objects.create(
             platform='opengov', article_id='c2', language='en',
-            vector=[0.5, 0.5], embedding_model_name='mpnet',
+            vector=[0.5, 0.5], model_name='mpnet', method='m1',
         )
 
     def test_happy_path_returns_ranked_results(self):
@@ -311,6 +311,14 @@ class ArticleSimilarityViewTest(TestCase):
         self.assertIn('language', first)
         self.assertIn('raw_score', first)
         self.assertIn('z_score', first)
+
+    def test_response_keys_unchanged(self):
+        data = self.client.get('/api/articles/opengov/src/similar').json()
+        self.assertEqual(set(data), {'platform', 'article_id', 'count', 'results'})
+        self.assertEqual(
+            set(data['results'][0]),
+            {'platform', 'article_id', 'language', 'raw_score', 'z_score'},
+        )
 
     def test_missing_source_returns_404(self):
         response = self.client.get('/api/articles/opengov/does-not-exist/similar')
@@ -353,11 +361,11 @@ class ArticleSimilarityViewTest(TestCase):
     def test_empty_candidate_pool_returns_200_with_count_zero(self):
         """Source exists but no candidates in its (platform, language) bucket.
         Should return 200 with empty results, not 404."""
-        from topic_extraction.models import ArticleEmbedding
+        from topic_extraction.models import ArticleSimilarity
         # Create a source in a fresh bucket with no other candidates.
-        ArticleEmbedding.objects.create(
+        ArticleSimilarity.objects.create(
             platform='opengov', article_id='lonely', language='de',
-            vector=[1.0, 0.0], embedding_model_name='mpnet',
+            vector=[1.0, 0.0], model_name='mpnet', method='m1',
         )
         response = self.client.get('/api/articles/opengov/lonely/similar')
         self.assertEqual(response.status_code, 200)

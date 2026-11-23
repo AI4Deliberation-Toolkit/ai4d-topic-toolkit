@@ -1,15 +1,47 @@
-"""Article-to-article similarity queries against the persisted ArticleEmbedding store.
+"""Article-to-article similarity queries against the ArticleSimilarity store.
 
 The public entry point is `find_similar`. Used by view functions in
 `topic_extraction.views` and any downstream DRF/HTTP callers.
+
+Order of operations (spec §6.5), fixed:
+
+1. candidates: same platform, language, model_name and method as the source,
+   not the source itself;
+2. topic filter (`topic_slug`);
+3. raw cosine for every candidate; when an active profile applies (and `raw`
+   is not set) the source and candidates are centred; `score` is the centred
+   cosine with a profile, the raw cosine without one; `z_score` is the z of
+   `score` over this (topic-filtered) pool;
+4. standard-clause filter (profile applied and not `include_standard_clauses`;
+   a standard source gives no results);
+5. group exclusion (`exclude_same_group`);
+6. threshold (`min_score`; else, only with a profile and not `raw`:
+   `min_percentile`, else the profile's default unless `no_threshold`),
+   compared with the unrounded score;
+7. sort by (-score, article_id), per-group cap (ungrouped not capped), top k.
 """
 from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
-from sentence_transformers import util
 
-from topic_extraction.models import ArticleEmbedding, ArticleTopic, Topic
+from topic_extraction.models import ArticleSimilarity, ArticleTopic, Topic
+from topic_extraction.similarity_profile import get_active_profile
+
+Z_POOL_MIN = 10
+
+
+@dataclass
+class SimilarOptions:
+    k: int = 10
+    topic_slug: Optional[str] = None
+    exclude_same_group: bool = False
+    max_per_group: Optional[int] = None
+    include_standard_clauses: bool = False
+    min_score: Optional[float] = None
+    min_percentile: Optional[str] = None
+    no_threshold: bool = False
+    raw: bool = False
 
 
 @dataclass
@@ -17,12 +49,22 @@ class SimilarityResult:
     platform: str
     article_id: str
     language: str
+    score: float
     raw_score: float
     z_score: Optional[float]
+    group: Optional[str]
+
+
+@dataclass
+class SimilarityResponse:
+    results: list[SimilarityResult]
+    profile: Optional[str]
+    source_standard_clause: bool
+    threshold: Optional[float]
 
 
 class SourceNotFoundError(Exception):
-    """Raised when the source article has no ArticleEmbedding row."""
+    """Raised when the source article has no ArticleSimilarity row."""
 
 
 class UnknownTopicSlugError(Exception):
@@ -32,85 +74,164 @@ class UnknownTopicSlugError(Exception):
 def find_similar(
     platform: str,
     article_id: str,
-    k: int = 10,
-    topic_slug: Optional[str] = None,
-) -> list[SimilarityResult]:
-    """Returns up to k articles in the same (platform, language) bucket as
-    (platform, article_id), ranked by cosine similarity in the same
-    embedding-model space as the source article.
+    options: Optional[SimilarOptions] = None,
+) -> SimilarityResponse:
+    """Returns up to `options.k` articles similar to (platform, article_id).
 
-    Args:
-        platform: Source article's platform.
-        article_id: Source article's id.
-        k: Maximum number of results.
-        topic_slug: Optional. Restrict to candidates whose latest
-            ArticleTopic.normalized contains either this slug (if a leaf) or
-            any active leaf under this slug (if a parent). Active-only filter.
+    See the module docstring for the order of operations.
 
     Raises:
-        SourceNotFoundError: source article has no ArticleEmbedding row.
+        SourceNotFoundError: source article has no ArticleSimilarity row.
         UnknownTopicSlugError: topic_slug is not a known leaf or parent slug.
     """
-    # 1. Fetch source.
-    source = ArticleEmbedding.objects.filter(
+    options = options or SimilarOptions()
+
+    # 1. Source and candidate pool.
+    source = ArticleSimilarity.objects.filter(
         platform=platform, article_id=article_id
     ).first()
     if source is None:
-        raise SourceNotFoundError(f'No ArticleEmbedding for {platform}/{article_id}')
+        raise SourceNotFoundError(f'No ArticleSimilarity for {platform}/{article_id}')
 
-    # 2. Candidate pool: same bucket + same model space, exclude self.
-    candidates_qs = ArticleEmbedding.objects.filter(
-        platform=platform,
-        language=source.language,
-        embedding_model_name=source.embedding_model_name,
-    ).exclude(article_id=article_id)
-    candidates = list(candidates_qs)
-
-    # 3. Apply optional topic_slug filter.
-    if topic_slug:
-        candidates = _filter_by_topic_slug(candidates, topic_slug)
-    if not candidates:
-        return []
-
-    # 4. Cosine ranking.
-    source_vec = np.array(source.vector, dtype=np.float32)
-    candidate_vectors = np.array(
-        [c.vector for c in candidates], dtype=np.float32
+    candidates = list(
+        ArticleSimilarity.objects.filter(
+            platform=platform,
+            language=source.language,
+            model_name=source.model_name,
+            method=source.method,
+        ).exclude(article_id=article_id).order_by('article_id')
     )
-    cosine_scores = util.cos_sim(source_vec, candidate_vectors)[0].numpy()
 
-    # 5. Z-score over the candidate pool (if large enough).
-    if len(candidates) >= 10:
-        mean = float(np.mean(cosine_scores))
-        std = float(np.std(cosine_scores))
-        if std > 0:
-            z_scores: list[Optional[float]] = [
-                round(float((s - mean) / std), 4) for s in cosine_scores
-            ]
-        else:
-            z_scores = [0.0] * len(candidates)
+    # 2. Topic filter.
+    if options.topic_slug:
+        candidates = _filter_by_topic_slug(candidates, options.topic_slug)
+
+    # 3. Profile, source vector and its standard-clause detection.
+    profile = None if options.raw else get_active_profile(
+        source.language, source.model_name, source.method)
+    profile_name = profile.name if profile is not None else None
+
+    d = len(source.vector)
+    source_raw = np.asarray(source.vector, dtype=np.float32).reshape(-1, d)
+    source_standard = False
+    if profile is not None:
+        source_centred = profile.center(source_raw)
+        source_standard = bool(profile.standard_mask(
+            source_centred, [source.title_key], [source.title_key_version])[0])
+
+    if not candidates:
+        return SimilarityResponse(
+            results=[], profile=profile_name,
+            source_standard_clause=source_standard, threshold=None)
+
+    # Scores and z over the topic-filtered pool.
+    candidate_raw = np.asarray(
+        [c.vector for c in candidates], dtype=np.float32).reshape(-1, d)
+    raw_scores = _cosine(source_raw[0], candidate_raw)
+    if profile is not None:
+        candidate_centred = profile.center(candidate_raw)
+        scores = _cosine(source_centred[0], candidate_centred)
+        standard = profile.standard_mask(
+            candidate_centred,
+            [c.title_key for c in candidates],
+            [c.title_key_version for c in candidates],
+        )
     else:
-        z_scores = [None] * len(candidates)
+        scores = raw_scores
+        standard = np.zeros(len(candidates), dtype=bool)
+    z_scores = _z_scores(scores)
 
-    # 6. Build results and sort.
+    # 4. Standard-clause filter.
+    keep = list(range(len(candidates)))
+    if profile is not None and not options.include_standard_clauses:
+        if source_standard:
+            return SimilarityResponse(
+                results=[], profile=profile_name,
+                source_standard_clause=True, threshold=None)
+        keep = [i for i in keep if not standard[i]]
+
+    # 5. Group exclusion (ungrouped candidates are never dropped).
+    if options.exclude_same_group and source.group is not None:
+        keep = [i for i in keep if candidates[i].group != source.group]
+
+    # 6. Threshold, on the unrounded score.
+    threshold = _threshold(options, profile)
+    if threshold is not None:
+        keep = [i for i in keep if scores[i] >= threshold]
+
+    # 7. Sort, per-group cap, top k.
+    keep.sort(key=lambda i: (-scores[i], candidates[i].article_id))
+    if options.max_per_group is not None:
+        keep = _cap_per_group(keep, candidates, options.max_per_group)
+    keep = keep[:options.k]
+
     results = [
         SimilarityResult(
-            platform=c.platform,
-            article_id=c.article_id,
-            language=c.language,
-            raw_score=round(float(s), 4),
-            z_score=z,
+            platform=candidates[i].platform,
+            article_id=candidates[i].article_id,
+            language=candidates[i].language,
+            score=round(float(scores[i]), 4),
+            raw_score=round(float(raw_scores[i]), 4),
+            z_score=z_scores[i],
+            group=candidates[i].group,
         )
-        for c, s, z in zip(candidates, cosine_scores, z_scores)
+        for i in keep
     ]
-    # Sort by z_score when populated, else raw_score (same order either way for
-    # a fixed pool because z is monotonic in raw).
-    if z_scores[0] is not None:
-        results.sort(key=lambda r: r.z_score, reverse=True)
-    else:
-        results.sort(key=lambda r: r.raw_score, reverse=True)
+    return SimilarityResponse(
+        results=results, profile=profile_name,
+        source_standard_clause=source_standard, threshold=threshold)
 
-    return results[:k]
+
+def _cosine(source_vec, matrix):
+    """Cosine of one vector against each row; a zero vector scores 0.0.
+
+    Never returns NaN or inf.
+    """
+    s = np.asarray(source_vec, dtype=np.float64)
+    m = np.asarray(matrix, dtype=np.float64)
+    denom = np.linalg.norm(m, axis=1) * np.linalg.norm(s)
+    out = np.zeros(m.shape[0], dtype=np.float64)
+    np.divide(m @ s, denom, out=out, where=denom > 0)
+    out[~np.isfinite(out)] = 0.0
+    return out
+
+
+def _z_scores(scores):
+    """z of each score over the pool; None below Z_POOL_MIN, 0.0 when std is 0."""
+    if len(scores) < Z_POOL_MIN:
+        return [None] * len(scores)
+    mean = float(np.mean(scores))
+    std = float(np.std(scores))
+    if not std > 0 or not np.isfinite(std):
+        return [0.0] * len(scores)
+    return [round(float((s - mean) / std), 4) for s in scores]
+
+
+def _threshold(options, profile):
+    """The threshold to apply, or None."""
+    if options.min_score is not None:
+        return float(options.min_score)
+    if profile is None:   # also the `raw` case: no profile was looked up
+        return None
+    if options.min_percentile is not None:
+        return profile.percentiles.get(options.min_percentile)
+    if profile.default_percentile and not options.no_threshold:
+        return profile.percentiles.get(profile.default_percentile)
+    return None
+
+
+def _cap_per_group(ordered, candidates, max_per_group):
+    """Keep at most max_per_group per group, in order; ungrouped not capped."""
+    counts: dict[str, int] = {}
+    kept = []
+    for i in ordered:
+        group = candidates[i].group
+        if group is not None:
+            if counts.get(group, 0) >= max_per_group:
+                continue
+            counts[group] = counts.get(group, 0) + 1
+        kept.append(i)
+    return kept
 
 
 def _filter_by_topic_slug(candidates, topic_slug):
