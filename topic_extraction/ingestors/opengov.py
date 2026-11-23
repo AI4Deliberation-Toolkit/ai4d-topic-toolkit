@@ -53,11 +53,21 @@ def iter_corpus_articles(source: str) -> Iterator[CorpusArticle]:
 
     import pyarrow.parquet as pq
 
-    table = pq.ParquetFile(source).read(columns=[
+    columns = [
         'consultation_id', 'start_date', 'ministry.code',
         'articles.list.element.article_id', 'articles.list.element.title',
         'articles.list.element.body_text',
-    ])
+    ]
+    parquet_file = pq.ParquetFile(source)
+    # read(columns=...) silently drops paths it cannot find, which would yield
+    # zero articles for a differently laid out file; fail loudly instead.
+    present = {parquet_file.schema.column(i).path for i in range(len(parquet_file.schema))}
+    missing = [c for c in columns if c not in present]
+    if missing:
+        raise ValueError(
+            f'Parquet {source!r} lacks expected columns: {", ".join(missing)}'
+        )
+    table = parquet_file.read(columns=columns)
     for row in table.to_pylist():
         ministry = (row.get('ministry') or {}).get('code')
         for article in row.get('articles') or []:

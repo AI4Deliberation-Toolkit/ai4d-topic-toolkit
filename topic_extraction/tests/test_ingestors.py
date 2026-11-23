@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime
 from django.test import TestCase
 from topic_extraction.ingestors.base import BaseIngestor, Conversation
 
@@ -289,3 +290,33 @@ class IterCorpusArticlesTest(TestCase):
              'articles': [{'article_id': 2, 'title': 'T', 'body_text': 'B'}]},
         ])
         self.assertEqual([a.ministry for a in iter_corpus_articles(self.parquet_path)], [None, None])
+
+    def test_legacy_nested_layout_raises_naming_missing_paths(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from topic_extraction.ingestors.opengov import iter_corpus_articles
+        table = pa.Table.from_pylist([{
+            'consultation_id': 1,
+            'start_date': datetime(2024, 1, 1),
+            'ministry': {'code': 'm'},
+            'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}],
+        }])
+        pq.write_table(table, self.parquet_path, use_compliant_nested_type=False)
+        with self.assertRaises(ValueError) as ctx:
+            list(iter_corpus_articles(self.parquet_path))
+        self.assertIn('articles.list.element.title', str(ctx.exception))
+        self.assertIn('articles.list.element.body_text', str(ctx.exception))
+
+    def test_missing_ministry_raises_naming_path(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from topic_extraction.ingestors.opengov import OpengovIngestor
+        table = pa.Table.from_pylist([{
+            'consultation_id': 1,
+            'start_date': datetime(2024, 1, 1),
+            'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}],
+        }])
+        pq.write_table(table, self.parquet_path)
+        with self.assertRaises(ValueError) as ctx:
+            OpengovIngestor().load(self.parquet_path)
+        self.assertIn('ministry.code', str(ctx.exception))

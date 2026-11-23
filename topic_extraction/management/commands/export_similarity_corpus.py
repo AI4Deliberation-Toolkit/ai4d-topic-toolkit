@@ -57,6 +57,10 @@ class Command(BaseCommand):
                 'ministries': len(ministries),
             }, ensure_ascii=False)
             self._write_with_header(output, header)
+        except ValueError as e:
+            if os.path.exists(output):
+                os.remove(output)
+            raise CommandError(str(e))
         except BaseException:
             if os.path.exists(output):
                 os.remove(output)
