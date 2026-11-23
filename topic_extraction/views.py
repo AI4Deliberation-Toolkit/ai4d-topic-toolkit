@@ -1,3 +1,5 @@
+import math
+
 from django.conf import settings
 from rest_framework import views, status
 from rest_framework.response import Response
@@ -7,6 +9,7 @@ from topic_extraction.models import ArticleTopic, Topic
 from topic_extraction.similarity import (
     SimilarOptions, SourceNotFoundError, UnknownTopicSlugError, find_similar,
 )
+from topic_extraction.similarity_profile import CALIBRATION_PERCENTILES
 from topic_extraction.taxonomy import get_topics_for_listing
 from topic_extraction.taxonomy_data import TAXONOMY_VERSION
 
@@ -167,17 +170,28 @@ class TopicsListingView(views.APIView):
 
 
 class ArticleSimilarityView(views.APIView):
-    """GET /api/articles/{platform}/{article_id}/similar?k=N&topic_slug=X
+    """GET /api/articles/{platform}/{article_id}/similar
 
-    Returns up to k articles similar to (platform, article_id), filtered to
-    the same (platform, language) bucket. See similarity.py docstring for
-    the full contract.
+    Returns articles similar to (platform, article_id), in the same
+    (platform, language) bucket. Query parameters:
+      k                        1..100, default 10
+      topic_slug               only candidates carrying this topic
+      exclude_same_group       'true' drops candidates in the source's group
+      max_per_group            integer >= 1, cap per group
+      include_standard_clauses 'true' keeps boilerplate clauses
+      min_score                finite float, minimum score
+      min_percentile           one of CALIBRATION_PERCENTILES
+      no_threshold             'true' disables the profile's default threshold
+      raw                      'true' ranks on the raw (uncorrected) score
+    Flags are on only for the exact value 'true'. See similarity.py for the
+    full contract.
     """
 
     def get(self, request, platform, article_id):
+        params = request.query_params
         # Parse and validate k.
         try:
-            k = int(request.query_params.get('k', 10))
+            k = int(params.get('k', 10))
         except (TypeError, ValueError):
             return Response({'error': 'k must be an integer'}, status=status.HTTP_400_BAD_REQUEST)
         if k <= 0 or k > 100:
@@ -186,11 +200,51 @@ class ArticleSimilarityView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        topic_slug = request.query_params.get('topic_slug') or None
+        def bad(message):
+            return Response({'error': message}, status=status.HTTP_400_BAD_REQUEST)
+
+        max_per_group = None
+        if 'max_per_group' in params:
+            try:
+                max_per_group = int(params['max_per_group'])
+            except ValueError:
+                return bad('max_per_group must be an integer of at least 1')
+            if max_per_group < 1:
+                return bad('max_per_group must be an integer of at least 1')
+
+        min_score = None
+        if 'min_score' in params:
+            try:
+                min_score = float(params['min_score'])
+            except ValueError:
+                return bad('min_score must be a finite number')
+            if not math.isfinite(min_score):
+                return bad('min_score must be a finite number')
+
+        min_percentile = None
+        if 'min_percentile' in params:
+            min_percentile = params['min_percentile']
+            if min_percentile not in CALIBRATION_PERCENTILES:
+                return bad('min_percentile must be one of: ' + ', '.join(CALIBRATION_PERCENTILES))
+
+        def flag(name):
+            return params.get(name) == 'true'
+
+        topic_slug = params.get('topic_slug') or None
+        options = SimilarOptions(
+            k=k,
+            topic_slug=topic_slug,
+            exclude_same_group=flag('exclude_same_group'),
+            max_per_group=max_per_group,
+            include_standard_clauses=flag('include_standard_clauses'),
+            min_score=min_score,
+            min_percentile=min_percentile,
+            no_threshold=flag('no_threshold'),
+            raw=flag('raw'),
+        )
 
         try:
-            similar = find_similar(
-                platform, article_id, SimilarOptions(k=k, topic_slug=topic_slug))
+            similar = find_similar(platform, article_id, options)
         except SourceNotFoundError:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
         except UnknownTopicSlugError as e:
@@ -204,13 +258,18 @@ class ArticleSimilarityView(views.APIView):
             'platform': platform,
             'article_id': article_id,
             'count': len(results),
+            'profile': similar.profile,
+            'source_standard_clause': similar.source_standard_clause,
+            'threshold': similar.threshold,
             'results': [
                 {
                     'platform': r.platform,
                     'article_id': r.article_id,
                     'language': r.language,
+                    'score': r.score,
                     'raw_score': r.raw_score,
                     'z_score': r.z_score,
+                    'group': r.group,
                 }
                 for r in results
             ],

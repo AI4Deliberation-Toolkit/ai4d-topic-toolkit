@@ -312,13 +312,79 @@ class ArticleSimilarityViewTest(TestCase):
         self.assertIn('raw_score', first)
         self.assertIn('z_score', first)
 
-    def test_response_keys_unchanged(self):
+    def test_response_shape(self):
         data = self.client.get('/api/articles/opengov/src/similar').json()
-        self.assertEqual(set(data), {'platform', 'article_id', 'count', 'results'})
-        self.assertEqual(
-            set(data['results'][0]),
-            {'platform', 'article_id', 'language', 'raw_score', 'z_score'},
+        self.assertEqual(list(data), [
+            'platform', 'article_id', 'count', 'profile', 'source_standard_clause',
+            'threshold', 'results',
+        ])
+        self.assertIsNone(data['profile'])
+        self.assertFalse(data['source_standard_clause'])
+        self.assertIsNone(data['threshold'])
+        self.assertEqual(list(data['results'][0]), [
+            'platform', 'article_id', 'language', 'score', 'raw_score', 'z_score', 'group',
+        ])
+        self.assertIsNone(data['results'][0]['z_score'])
+        self.assertIsNone(data['results'][0]['group'])
+
+    def _get(self, query):
+        return self.client.get('/api/articles/opengov/src/similar?' + query)
+
+    def _group_fixtures(self):
+        from topic_extraction.models import ArticleSimilarity
+        ArticleSimilarity.objects.filter(article_id='src').update(group='g')
+        ArticleSimilarity.objects.filter(article_id='c1').update(group='g')
+
+    def test_flags_true_only(self):
+        self._group_fixtures()
+        for value in ('false', '1', 'yes', 'True', ''):
+            r = self._get(f'exclude_same_group={value}')
+            self.assertEqual(r.status_code, 200, value)
+            self.assertEqual(r.json()['count'], 2, value)
+        r = self._get('exclude_same_group=true')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([x['article_id'] for x in r.json()['results']], ['c2'])
+
+    def test_max_per_group_validation(self):
+        for value in ('0', '-1', 'x', '1.5', ''):
+            r = self._get(f'max_per_group={value}')
+            self.assertEqual(r.status_code, 400, value)
+            self.assertIn('error', r.json())
+        self.assertEqual(self._get('max_per_group=2').status_code, 200)
+
+    def test_min_score_validation(self):
+        for value in ('x', 'nan', 'inf', '-inf', ''):
+            self.assertEqual(self._get(f'min_score={value}').status_code, 400, value)
+        r = self._get('min_score=0.5')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['threshold'], 0.5)
+
+    def test_min_percentile_validation(self):
+        for value in ('98', '99.90', ''):
+            self.assertEqual(self._get(f'min_percentile={value}').status_code, 400, value)
+        for value in ('50', '90', '95', '99', '99.9'):
+            self.assertEqual(self._get(f'min_percentile={value}').status_code, 200, value)
+
+    def test_min_percentile_without_profile_is_accepted(self):
+        r = self._get('min_percentile=99')
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()['threshold'])
+
+    def test_standard_source_empty(self):
+        from topic_extraction.models import SimilarityProfile
+        SimilarityProfile.objects.create(
+            name='p1', language='en', model_name='mpnet', method='m1',
+            input_form=SimilarityProfile.INPUT_BODY,
+            mean=[0.0, 0.0], components=[], standard_titles=[],
+            title_key_version=1,
+            clause_centroids=[{'vector': [1.0, 0.0], 'threshold': 0.9}],
+            calibration={'percentiles': {}}, default_percentile=None, is_active=True,
         )
+        data = self._get('').json()
+        self.assertEqual(data['count'], 0)
+        self.assertEqual(data['results'], [])
+        self.assertTrue(data['source_standard_clause'])
+        self.assertEqual(data['profile'], 'p1')
 
     def test_missing_source_returns_404(self):
         response = self.client.get('/api/articles/opengov/does-not-exist/similar')
