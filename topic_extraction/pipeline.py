@@ -161,6 +161,9 @@ def _store_similarity(platform: str, article_id: str, language: str, article: st
     """
     start = time.monotonic()
     try:
+        if not article.strip():
+            # A title alone must not produce a vector (shared headings would match).
+            raise ValueError('article is blank')
         title = _blank_to_none(title)
         group = _blank_to_none(group)
         sim = similarity_vector.compute_similarity_vector(article, title)

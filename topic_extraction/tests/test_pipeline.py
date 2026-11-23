@@ -595,3 +595,29 @@ class PipelineWhitespaceArticleTest(TestCase):
         self.assertTrue(ArticleTopic.objects.filter(pk=record.pk).exists())
         self.assertFalse(ArticleSimilarity.objects.filter(
             platform='opengov', article_id='art-ws').exists())
+
+    def test_whitespace_article_with_title_deletes_old_row(self):
+        title = 'Άρθρο 2 Έναρξη ισχύος'
+        ArticleSimilarity.objects.create(
+            platform='opengov', article_id='art-ws', language='el', vector=[0.0, 1.0],
+            model_name='old', method='old-method', has_title=True, group='old-group',
+            title_key='k' * 64, title_key_version=1,
+        )
+        extractor = MagicMock(spec=['extract'])
+        extractor.extract.return_value = []
+        with patch('topic_extraction.similarity_vector.get_similarity_model',
+                   return_value=FakeModel()), \
+                patch('topic_extraction.pipeline.detect_language', return_value=('el', 'default')), \
+                patch('topic_extraction.pipeline._get_extractor', return_value=extractor), \
+                patch('topic_extraction.pipeline.normalize', return_value=[]), \
+                self.assertLogs('topic_extraction.pipeline', 'ERROR') as logs:
+            record = pipeline.run('art-ws', 'opengov', '   ', [], title=title, group='c1')
+        self.assertTrue(ArticleTopic.objects.filter(pk=record.pk).exists())
+        self.assertFalse(ArticleSimilarity.objects.filter(
+            platform='opengov', article_id='art-ws').exists())
+        for r in logs.records:
+            text = r.getMessage() + (str(r.exc_info[1]) if r.exc_info else '')
+            self.assertNotIn(title, text)
+            self.assertNotIn('Έναρξη', text)
+            self.assertNotIn('art-ws', text)
+            self.assertNotIn('c1', text)
