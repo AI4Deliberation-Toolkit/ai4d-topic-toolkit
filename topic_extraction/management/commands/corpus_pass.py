@@ -10,6 +10,8 @@ import os
 
 from django.core.management.base import BaseCommand, CommandError
 
+from topic_extraction.pod_guard import add_force_argument, refuse_on_pod
+
 from topic_extraction import pipeline
 from topic_extraction.corpus_sampler import SampledArticle, sample_articles
 
@@ -21,6 +23,7 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        add_force_argument(parser)
         parser.add_argument('--source', required=True, help='Path to opengov parquet file')
         parser.add_argument('--sample-size', type=int, default=1000)
         parser.add_argument('--year-min', type=int, default=2022)
@@ -42,6 +45,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        refuse_on_pod(options, 'per-article results to a JSONL checkpoint and loads the embedding models')
         source = options['source']
         if not os.path.exists(source):
             raise CommandError(f'Source not found: {source!r}')

@@ -11,6 +11,8 @@ except in `handle` increments the `failed` counter and continues.
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from topic_extraction.pod_guard import add_force_argument, refuse_on_pod
+
 from topic_extraction.extractors.embedding import _compute_passage_embedding
 from topic_extraction.models import ArticleEmbedding, ArticleTopic
 
@@ -34,6 +36,7 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        add_force_argument(parser)
         parser.add_argument('--source', required=True,
                             help='Ingestor name (e.g. opengov).')
         parser.add_argument('--platform', default=None,
@@ -46,6 +49,7 @@ class Command(BaseCommand):
                             help='Only re-embed rows currently stamped with this model name.')
 
     def handle(self, *args, **options):
+        refuse_on_pod(options, 'ArticleEmbedding rows')
         source_name = options['source']
         platform_filter = options['platform']
         language_filter = options['language']

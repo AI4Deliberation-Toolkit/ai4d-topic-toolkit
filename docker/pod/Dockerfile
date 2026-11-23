@@ -6,6 +6,7 @@
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
+    AI4D_TOOLKIT_POD=1 \
     PGDATA=/data/pgdata \
     HF_HOME=/data/hf_cache \
     PATH="/usr/lib/postgresql/17/bin:${PATH}"

@@ -94,3 +94,17 @@ class StubSimilarityMixin:
     def tearDownClass(cls):
         cls._similarity_patcher.stop()
         super().tearDownClass()
+
+
+class NoPodMarkerMixin:
+    """Clear AI4D_TOOLKIT_POD for the class, so tests don't depend on the developer's env."""
+
+    @classmethod
+    def setUpClass(cls):
+        import os
+        from unittest.mock import patch
+        patcher = patch.dict(os.environ)
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+        os.environ.pop('AI4D_TOOLKIT_POD', None)
+        super().setUpClass()

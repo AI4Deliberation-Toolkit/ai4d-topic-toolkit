@@ -1,5 +1,7 @@
 import os
 from django.core.management.base import BaseCommand, CommandError
+
+from topic_extraction.pod_guard import add_force_argument, refuse_on_pod
 from topic_extraction import pipeline
 
 
@@ -16,10 +18,12 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        add_force_argument(parser)
         parser.add_argument('--platform', required=True, help='Platform identifier (e.g. xls)')
         parser.add_argument('--source', required=True, help='File path or URL to load data from')
 
     def handle(self, *args, **options):
+        refuse_on_pod(options, 'ArticleTopic, ArticleEmbedding and ArticleSimilarity rows')
         platform = options['platform']
         source = options['source']
 

@@ -5,11 +5,13 @@ import numpy as np
 from django.core.management import call_command, CommandError
 from django.test import TestCase
 
+from topic_extraction.tests.fakes import NoPodMarkerMixin
+
 from topic_extraction.models import ArticleTopic, ArticleEmbedding
 from topic_extraction.tests.fakes import StubSimilarityMixin
 
 
-class BackfillEmbeddingsBaseTest(TestCase):
+class BackfillEmbeddingsBaseTest(NoPodMarkerMixin, TestCase):
     """Base class with mocked ingestor and embedding helper. Real production
     data flow: ingest creates ArticleTopic, then backfill creates
     ArticleEmbedding."""
@@ -117,13 +119,13 @@ class BackfillWhereModelFilterTest(BackfillEmbeddingsBaseTest):
         self.assertEqual(ae2.vector, [0.2])
 
 
-class BackfillUnknownSourceTest(TestCase):
+class BackfillUnknownSourceTest(NoPodMarkerMixin, TestCase):
     def test_unknown_source_raises(self):
         with self.assertRaises(CommandError):
             call_command('backfill_embeddings', '--source', 'no-such-platform')
 
 
-class BackfillEndToEndParityTest(StubSimilarityMixin, TestCase):
+class BackfillEndToEndParityTest(NoPodMarkerMixin, StubSimilarityMixin, TestCase):
     """End-to-end: pipeline.run extracts an article; backfill_embeddings over
     the same source article produces an identical ArticleEmbedding vector.
     Verifies the bit-identical invariant in the integrated environment.
@@ -248,7 +250,7 @@ class BackfillPerRowExceptionTest(BackfillEmbeddingsBaseTest):
         self.assertIn('a2', err.getvalue())
 
 
-class BackfillZeroMatchesWarningTest(TestCase):
+class BackfillZeroMatchesWarningTest(NoPodMarkerMixin, TestCase):
     """When iteration yields articles but no ArticleTopic rows match, surface
     a NOTE to stderr — most likely cause is an article_id format mismatch
     between the ingestor's synthesis and what API clients have written."""

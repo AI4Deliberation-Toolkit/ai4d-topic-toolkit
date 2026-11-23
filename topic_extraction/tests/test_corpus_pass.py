@@ -9,6 +9,8 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
 
+from topic_extraction.tests.fakes import NoPodMarkerMixin
+
 
 def _build_parquet(path, consultations):
     import pyarrow as pa
@@ -45,7 +47,7 @@ def _fake_extract_payload(article_id, **kwargs):
     }
 
 
-class CorpusPassNewRunTest(TestCase):
+class CorpusPassNewRunTest(NoPodMarkerMixin, TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.source = os.path.join(self.tmpdir.name, 'corpus.parquet')
@@ -261,7 +263,7 @@ class CorpusPassNewRunTest(TestCase):
         self.assertEqual(before, after)
 
 
-class CorpusPassResumeTest(TestCase):
+class CorpusPassResumeTest(NoPodMarkerMixin, TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.source = os.path.join(self.tmpdir.name, 'corpus.parquet')
