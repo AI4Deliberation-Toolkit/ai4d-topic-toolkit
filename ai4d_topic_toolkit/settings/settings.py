@@ -109,6 +109,26 @@ SIMILARITY_MODEL_NAME = config('SIMILARITY_MODEL_NAME', default=EMBEDDING_MODEL_
 SIMILARITY_PIECE_TOKENS = int(config('SIMILARITY_PIECE_TOKENS', default='120'))
 SIMILARITY_MAX_PIECES = int(config('SIMILARITY_MAX_PIECES', default='8'))
 
+# Logging: send the topic_extraction loggers (e.g. the similarity step
+# duration line) to stderr, which gunicorn shows on the pod. Other loggers
+# keep Django's defaults.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+        },
+    },
+    'loggers': {
+        'topic_extraction': {
+            'handlers': ['console'],
+            'level': config('TOPIC_LOG_LEVEL', default='INFO'),
+            'propagate': False,
+        },
+    },
+}
+
 # Topic extraction — language coverage
 TOPIC_LANGUAGES = ['en', 'el', 'de']
 DEFAULT_LANGUAGE = 'en'

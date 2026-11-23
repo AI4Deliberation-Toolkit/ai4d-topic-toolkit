@@ -1,11 +1,19 @@
+import logging
+import time
+
 from django.conf import settings
 from django.db import transaction
 
+from topic_extraction import similarity_vector
 from topic_extraction.extractors.base import BaseExtractor
 from topic_extraction.language import detect_language
-from topic_extraction.models import ArticleTopic, ArticleEmbedding
+from topic_extraction.models import ArticleTopic, ArticleEmbedding, ArticleSimilarity
 from topic_extraction.normalizer import normalize
+from topic_extraction.similarity_titles import title_key
+from topic_extraction.similarity_vector import SimilaritySettingsError
 from topic_extraction.taxonomy_data import TAXONOMY_VERSION
+
+logger = logging.getLogger(__name__)
 
 
 def _get_extractor(backend_override: str | None = None) -> BaseExtractor:
@@ -92,10 +100,14 @@ def run(
     comments: list[str],
     explicit_language: str | None = None,
     backend: str | None = None,
+    title: str | None = None,
+    group: str | None = None,
 ) -> ArticleTopic:
     """Detect language → extract → normalize → persist a new ArticleTopic row.
     Also UPSERTs an ArticleEmbedding row in the same transaction when the
     extractor produced a passage embedding (i.e. for embedding-based backends).
+    After that transaction, UPSERTs the ArticleSimilarity row (see
+    _store_similarity); a failure there never fails the extract.
 
     Args:
         article_id: External identifier from the source platform.
@@ -104,6 +116,9 @@ def run(
         comments: Flattened list of comment strings.
         explicit_language: Optional ISO 639-1 override. If supplied, bypasses
             auto-detection. Must be in settings.TOPIC_LANGUAGES.
+        title: Optional article title, used only for the similarity row.
+        group: Optional group (e.g. consultation) id, stored on the
+            similarity row. Blank title/group count as None.
 
     Returns:
         The newly created ArticleTopic.
@@ -127,4 +142,54 @@ def run(
                     'embedding_model_name': settings.EMBEDDING_MODEL_NAME,
                 },
             )
+    _store_similarity(platform, article_id, payload['language'], article, title, group)
     return record
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    return value if value is not None and value.strip() else None
+
+
+def _store_similarity(platform: str, article_id: str, language: str, article: str,
+                      title: str | None, group: str | None) -> None:
+    """UPSERT the ArticleSimilarity row for this article. Never raises.
+
+    A settings error (misconfigured model or window) leaves any stored row in
+    place; any other failure deletes the stored row so no stale vector, group
+    or title key survives. Comments are never used here. Log messages carry
+    no article text, title, group or ids.
+    """
+    start = time.monotonic()
+    try:
+        title = _blank_to_none(title)
+        group = _blank_to_none(group)
+        sim = similarity_vector.compute_similarity_vector(article, title)
+        key, key_version = title_key(title, language)
+        with transaction.atomic():
+            ArticleSimilarity.objects.update_or_create(
+                platform=platform,
+                article_id=article_id,
+                defaults={
+                    'language': language,
+                    'vector': sim.vector,
+                    'model_name': sim.model_name,
+                    'method': sim.method,
+                    'has_title': sim.has_title,
+                    'group': group,
+                    'title_key': key,
+                    'title_key_version': key_version,
+                },
+            )
+    except SimilaritySettingsError as e:
+        logger.error('Similarity step skipped (settings error): %s', e)
+    except Exception:
+        logger.exception('Similarity step failed; removing the stored similarity row')
+        try:
+            with transaction.atomic():
+                ArticleSimilarity.objects.filter(
+                    platform=platform, article_id=article_id).delete()
+        except Exception:
+            logger.exception('Could not remove the stored similarity row')
+    finally:
+        ms = int((time.monotonic() - start) * 1000)
+        logger.info('similarity step took %d ms', ms)

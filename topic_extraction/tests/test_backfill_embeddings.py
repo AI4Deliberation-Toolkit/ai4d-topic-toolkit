@@ -6,6 +6,7 @@ from django.core.management import call_command, CommandError
 from django.test import TestCase
 
 from topic_extraction.models import ArticleTopic, ArticleEmbedding
+from topic_extraction.tests.fakes import StubSimilarityMixin
 
 
 class BackfillEmbeddingsBaseTest(TestCase):
@@ -122,7 +123,7 @@ class BackfillUnknownSourceTest(TestCase):
             call_command('backfill_embeddings', '--source', 'no-such-platform')
 
 
-class BackfillEndToEndParityTest(TestCase):
+class BackfillEndToEndParityTest(StubSimilarityMixin, TestCase):
     """End-to-end: pipeline.run extracts an article; backfill_embeddings over
     the same source article produces an identical ArticleEmbedding vector.
     Verifies the bit-identical invariant in the integrated environment.

@@ -9,6 +9,29 @@ from topic_extraction.taxonomy import get_topics_for_listing
 from topic_extraction.taxonomy_data import TAXONOMY_VERSION
 
 REQUIRED_FIELDS = ('article_id', 'platform', 'article')
+TITLE_MAX_LENGTH = 1000
+GROUP_MAX_LENGTH = 255
+
+
+def _optional_string(data, name: str, max_length: int, allow_number: bool) -> str | None:
+    """Read an optional string field. Missing, null, empty or whitespace-only
+    gives None; other strings are returned exactly as sent. With allow_number,
+    an int or float is accepted and stringified (bool is always refused).
+    Raises ValueError with the 400 message for any other type or a value
+    longer than max_length."""
+    value = data.get(name)
+    if value is None:
+        return None
+    if allow_number and isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        kinds = 'a string or a number' if allow_number else 'a string'
+        raise ValueError(f'{name} must be {kinds}')
+    if not value.strip():
+        return None
+    if len(value) > max_length:
+        raise ValueError(f'{name} must be at most {max_length} characters')
+    return value
 
 
 def _serialize_normalized(normalized, include_labels: bool, language: str):
@@ -37,6 +60,12 @@ class ExtractConversationView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            title = _optional_string(request.data, 'title', TITLE_MAX_LENGTH, allow_number=False)
+            group = _optional_string(request.data, 'group', GROUP_MAX_LENGTH, allow_number=True)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         include_labels = request.query_params.get('include_labels') == 'true'
         include_raw = request.query_params.get('include_raw') == 'true'
 
@@ -47,6 +76,8 @@ class ExtractConversationView(views.APIView):
                 article=request.data['article'],
                 comments=request.data.get('comments', []),
                 explicit_language=request.data.get('language'),
+                title=title,
+                group=group,
             )
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

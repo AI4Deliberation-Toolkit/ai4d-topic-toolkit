@@ -90,11 +90,95 @@ class ExtractConversationViewTest(TestCase):
 
     @patch('topic_extraction.views.pipeline')
     def test_missing_required_field_returns_400(self, mock_pipeline):
+        mock_pipeline.run.side_effect = AssertionError('pipeline must not be called')
         response = self.client.post(
             '/api/topics/extract-conversation',
             data=json.dumps({'article_id': 'a'}), content_type='application/json',
         )
         self.assertEqual(response.status_code, 400)
+        mock_pipeline.run.assert_not_called()
+
+    def _post(self, **extra):
+        payload = {'article_id': 'art-1', 'platform': 'xls', 'article': 'text', **extra}
+        return self.client.post(
+            '/api/topics/extract-conversation',
+            data=json.dumps(payload), content_type='application/json',
+        )
+
+    @patch('topic_extraction.views.pipeline')
+    def test_title_and_group_passed_to_pipeline(self, mock_pipeline):
+        mock_pipeline.run.return_value = self._mock_record()
+        response = self._post(title='T', group='g')
+        self.assertEqual(response.status_code, 201)
+        kwargs = mock_pipeline.run.call_args.kwargs
+        self.assertEqual(kwargs['title'], 'T')
+        self.assertEqual(kwargs['group'], 'g')
+
+    @patch('topic_extraction.views.pipeline')
+    def test_missing_title_and_group_are_none(self, mock_pipeline):
+        mock_pipeline.run.return_value = self._mock_record()
+        self.assertEqual(self._post().status_code, 201)
+        kwargs = mock_pipeline.run.call_args.kwargs
+        self.assertIsNone(kwargs['title'])
+        self.assertIsNone(kwargs['group'])
+
+    @patch('topic_extraction.views.pipeline')
+    def test_numeric_group_becomes_string(self, mock_pipeline):
+        mock_pipeline.run.return_value = self._mock_record()
+        for sent, expected in ((42, '42'), (0, '0'), (1.5, '1.5')):
+            with self.subTest(group=sent):
+                self.assertEqual(self._post(group=sent).status_code, 201)
+                self.assertEqual(mock_pipeline.run.call_args.kwargs['group'], expected)
+
+    @patch('topic_extraction.views.pipeline')
+    def test_empty_title_and_group_are_none(self, mock_pipeline):
+        mock_pipeline.run.return_value = self._mock_record()
+        for blank in ('', '   '):
+            with self.subTest(blank=blank):
+                self.assertEqual(self._post(title=blank, group=blank).status_code, 201)
+                kwargs = mock_pipeline.run.call_args.kwargs
+                self.assertIsNone(kwargs['title'])
+                self.assertIsNone(kwargs['group'])
+        self.assertEqual(self._post(title=' T ', group='g 1 ').status_code, 201)
+        kwargs = mock_pipeline.run.call_args.kwargs
+        self.assertEqual(kwargs['title'], ' T ')
+        self.assertEqual(kwargs['group'], 'g 1 ')
+
+    @patch('topic_extraction.views.pipeline')
+    def test_bool_group_is_400(self, mock_pipeline):
+        mock_pipeline.run.side_effect = AssertionError('pipeline must not be called')
+        response = self._post(group=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('error', response.json())
+        mock_pipeline.run.assert_not_called()
+
+    @patch('topic_extraction.views.pipeline')
+    def test_invalid_types_are_400(self, mock_pipeline):
+        mock_pipeline.run.side_effect = AssertionError('pipeline must not be called')
+        for extra in ({'title': 5}, {'title': []}, {'title': True},
+                      {'group': {}}, {'group': [1]}):
+            with self.subTest(extra=extra):
+                response = self._post(**extra)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('error', response.json())
+        mock_pipeline.run.assert_not_called()
+
+    @patch('topic_extraction.views.pipeline')
+    def test_too_long_is_400(self, mock_pipeline):
+        mock_pipeline.run.side_effect = AssertionError('pipeline must not be called')
+        for extra in ({'title': 'x' * 1001}, {'group': 'x' * 256}):
+            with self.subTest(field=list(extra)[0]):
+                response = self._post(**extra)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('error', response.json())
+        mock_pipeline.run.assert_not_called()
+        mock_pipeline.run.side_effect = None
+        mock_pipeline.run.return_value = self._mock_record()
+        response = self._post(title='x' * 1000, group='x' * 255)
+        self.assertEqual(response.status_code, 201)
+        kwargs = mock_pipeline.run.call_args.kwargs
+        self.assertEqual(kwargs['title'], 'x' * 1000)
+        self.assertEqual(kwargs['group'], 'x' * 255)
 
 
 class ArticleTopicViewTest(TestCase):

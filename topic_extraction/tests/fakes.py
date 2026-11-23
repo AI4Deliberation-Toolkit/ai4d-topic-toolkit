@@ -1,12 +1,16 @@
 """Deterministic stand-ins for a HuggingFace tokenizer and a SentenceTransformer.
 
 Shared by the similarity-vector tests and any test that needs to run the
-chunking code without loading a real model.
+chunking code without loading a real model. StubSimilarityMixin keeps tests
+that run the real extract pipeline from loading the similarity model.
 """
 import hashlib
 import re
+from unittest.mock import patch
 
 import numpy as np
+
+from topic_extraction.similarity_vector import SimilarityVector
 
 
 class FakeTokenizer:
@@ -62,3 +66,31 @@ class FakeModel:
         if normalize_embeddings and len(out):
             out = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
         return out.astype(np.float32)
+
+
+STUB_SIMILARITY_VECTOR = SimilarityVector(
+    [1.0, 0.0], 'm', 'chunked-mean-v1-p120-m8', has_title=False)
+
+
+class StubSimilarityMixin:
+    """Replaces compute_similarity_vector for the whole test class so a test
+    running the real pipeline never loads the similarity model.
+
+    The patch lives in setUpClass/tearDownClass, not setUp: several test
+    classes define setUp without calling super(), which would silently skip a
+    mixin setUp (and similarity failures are swallowed, so nothing would fail).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._similarity_patcher = patch(
+            'topic_extraction.similarity_vector.compute_similarity_vector',
+            return_value=STUB_SIMILARITY_VECTOR,
+        )
+        cls.similarity_stub = cls._similarity_patcher.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._similarity_patcher.stop()
+        super().tearDownClass()
