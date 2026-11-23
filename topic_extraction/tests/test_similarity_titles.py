@@ -86,9 +86,12 @@ class RealCorpusTitlesTest(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        import pyarrow.compute as pc
         import pyarrow.parquet as pq
-        rows = pq.read_table(_parquet_path(), columns=['articles']).to_pylist()
-        cls.titles = [a.get('title') for r in rows for a in (r.get('articles') or [])]
+        # read only the nested title column; the full file is 375 MB with bodies and comments
+        table = pq.ParquetFile(_parquet_path()).read(columns=['articles.list.element.title'])
+        cls.titles = (pc.list_flatten(table.column('articles')).combine_chunks()
+                      .field('title').to_pylist())
         cls.normalised = [normalize_title(t, 'el') for t in cls.titles]
 
     def test_unusable_count_near_spec_figure(self):
