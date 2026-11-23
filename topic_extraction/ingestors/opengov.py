@@ -1,4 +1,7 @@
 import os
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Iterator
 
 from topic_extraction.ingestors.base import BaseIngestor, Conversation
 
@@ -28,6 +31,50 @@ def iter_articles(source_path=None):
         }
 
 
+@dataclass(frozen=True)
+class CorpusArticle:
+    consultation_id: int
+    article_id: int
+    ministry: str | None
+    start_date: datetime | None
+    title: str
+    body: str
+
+
+def iter_corpus_articles(source: str) -> Iterator[CorpusArticle]:
+    """Yield every non-empty article with its consultation's ministry and start date.
+
+    Reads only the needed nested columns, never the comments (which make the full
+    `articles` column several GB). Title and body are stripped; articles with
+    neither are skipped.
+    """
+    if not os.path.exists(source):
+        raise FileNotFoundError(f'Parquet source not found: {source!r}')
+
+    import pyarrow.parquet as pq
+
+    table = pq.ParquetFile(source).read(columns=[
+        'consultation_id', 'start_date', 'ministry.code',
+        'articles.list.element.article_id', 'articles.list.element.title',
+        'articles.list.element.body_text',
+    ])
+    for row in table.to_pylist():
+        ministry = (row.get('ministry') or {}).get('code')
+        for article in row.get('articles') or []:
+            title = (article.get('title') or '').strip()
+            body = (article.get('body_text') or '').strip()
+            if not title and not body:
+                continue
+            yield CorpusArticle(
+                consultation_id=row['consultation_id'],
+                article_id=article['article_id'],
+                ministry=ministry,
+                start_date=row.get('start_date'),
+                title=title,
+                body=body,
+            )
+
+
 class OpengovIngestor(BaseIngestor):
     """Ingestor for opengov.gr deliberation parquet files.
 
@@ -43,30 +90,16 @@ class OpengovIngestor(BaseIngestor):
         self.platform = platform
 
     def load(self, source: str) -> list[Conversation]:
-        if not os.path.exists(source):
-            raise FileNotFoundError(f'Parquet source not found: {source!r}')
-
-        import pyarrow.parquet as pq
-
-        table = pq.read_table(source, columns=['consultation_id', 'articles'])
-        rows = table.to_pylist()
-
         conversations: list[Conversation] = []
-        for row in rows:
-            consultation_id = row['consultation_id']
-            for article in row.get('articles') or []:
-                title = (article.get('title') or '').strip()
-                body = (article.get('body_text') or '').strip()
-                if not title and not body:
-                    continue
-                # Anonymization hook: scrub title/body here before assembling
-                # the Conversation when post_to_external services becomes
-                # part of the corpus_pass flow. See topic_extraction/anonymization.py.
-                article_text = f'{title}\n\n{body}'.strip() if title and body else (title or body)
-                conversations.append(Conversation(
-                    article_id=f'{consultation_id}:{article["article_id"]}',
-                    platform=self.platform,
-                    article=article_text,
-                    comments=[],
-                ))
+        for art in iter_corpus_articles(source):
+            # Anonymization hook: scrub title/body here before assembling
+            # the Conversation when post_to_external services becomes
+            # part of the corpus_pass flow. See topic_extraction/anonymization.py.
+            article_text = f'{art.title}\n\n{art.body}'.strip() if art.title and art.body else (art.title or art.body)
+            conversations.append(Conversation(
+                article_id=f'{art.consultation_id}:{art.article_id}',
+                platform=self.platform,
+                article=article_text,
+                comments=[],
+            ))
         return conversations
