@@ -36,4 +36,6 @@ class Command(BaseCommand):
         else:
             self.stdout.write(self.style.WARNING(
                 "WARNING: no stored similarity rows match this profile's language/model/method "
-                '- check the model and method against the app (see docker/pod/README.md).'))
+                'yet. Expected before the first bulk re-extract (or after changing the model '
+                'or method). If articles have already been re-extracted, check the model and '
+                'method against the app (see docker/pod/README.md).'))

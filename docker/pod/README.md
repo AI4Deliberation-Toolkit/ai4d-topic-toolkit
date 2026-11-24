@@ -53,8 +53,8 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
    they differ, the profile is built for a different model or method than the app uses. A
    profile is matched on (language, model, method), and the `method` string does not
    contain the model name, so a different model gives a profile that activates but never
-   applies (`profile: null` in every response). Compare BOTH lines of the build report's
-   "Model" section (`model: ... method: ...`) with the app's. For the method, compare with
+   applies (`profile: null` in every response). Compare both the model and the method values of the build
+   report's "Model" section (`model: ... method: ...`) with the app's. For the method, compare with
    the `method` of an existing `ArticleSimilarity` row before activating; for the model
    name, and on a first rollout when there is no such row, print both in a Django shell
    run in the RUNNING APP's environment (where gunicorn runs), not in the build venv,
@@ -89,6 +89,12 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
 Activate with no default percentile at first. Later, `--default-percentile <p>` sets one
 (it must be a key of the profile's calibration) and `--clear-default-percentile` removes it. Replacing
 an active profile that has a default percentile is refused unless you restate or clear it.
+
+Activation prints the number of stored articles the profile matches. 0 is expected on a
+first rollout, before the bulk re-extract (and after changing the model or method). After
+the re-extract, run `activate_similarity_profile <profile-name>` again with no flags (on
+the already-active profile it changes nothing and only re-prints the count) and expect a
+non-zero count; 0 then means a model/method mismatch.
 
 Read the p95 of real traffic from the `similarity step took N ms` log lines.
 

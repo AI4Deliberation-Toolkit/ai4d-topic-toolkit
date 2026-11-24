@@ -141,8 +141,7 @@ class ActivateRowCountTest(TestCase):
         call_command('activate_similarity_profile', 'p', stdout=out)
         text = out.getvalue()
         self.assertIn('WARNING', text)
-        self.assertIn("no stored similarity rows match this profile's language/model/method",
-                      text)
+        self.assertIn('Expected before the first bulk re-extract', text)
         self.assertIn('docker/pod/README.md', text)
         self.assertTrue(SimilarityProfile.objects.get(name='p').is_active)
 
