@@ -10,7 +10,9 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from topic_extraction.models import ArticleSimilarity, SimilarityProfile
-from topic_extraction.similarity_profile import ProfileActivationError, activate_profile
+from topic_extraction.similarity_profile import (
+    ProfileActivationError, activate_profile, deactivate_profile, get_active_profile,
+)
 
 CAL = {'seed': 1, 'sample_size': 10,
        'percentiles': {'50': 0.1, '90': 0.3, '95': 0.4, '99': 0.5, '99.9': 0.6}}
@@ -109,6 +111,57 @@ class ActivateTest(TestCase):
         b = make('b')
         with self.assertRaises(IntegrityError), transaction.atomic():
             SimilarityProfile.objects.filter(pk=b.pk).update(is_active=True)
+
+
+class DeactivateTest(TestCase):
+    def _deactivate(self, name):
+        out = StringIO()
+        call_command('deactivate_similarity_profile', name, stdout=out)
+        return out.getvalue()
+
+    def test_deactivates_active_profile(self):
+        reviewed = datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc)
+        make('p', is_active=True, default_percentile='95', reviewed_at=reviewed)
+        self.assertIsNotNone(get_active_profile('el', 'm', 'meth'))
+        text = self._deactivate('p')
+        p = SimilarityProfile.objects.get(name='p')
+        self.assertFalse(p.is_active)
+        self.assertEqual(p.default_percentile, '95')
+        self.assertEqual(p.reviewed_at, reviewed)
+        self.assertIsNone(get_active_profile('el', 'm', 'meth'))
+        self.assertIn('raw cosine', text)
+        self.assertIn('no standard-clause filtering', text)
+        self.assertIn('no threshold', text)
+
+    def test_function_returns_profile(self):
+        make('p', is_active=True)
+        p = deactivate_profile('p')
+        self.assertEqual(p.name, 'p')
+        self.assertFalse(p.is_active)
+
+    def test_noop_on_inactive(self):
+        make('p', default_percentile='90')
+        other = make('other', is_active=True)
+        p = deactivate_profile('p')
+        self.assertFalse(p.is_active)
+        self.assertEqual(p.default_percentile, '90')
+        self._deactivate('p')
+        self.assertTrue(SimilarityProfile.objects.get(pk=other.pk).is_active)
+
+    def test_unknown_name(self):
+        with self.assertRaises(ProfileActivationError):
+            deactivate_profile('nope')
+        with self.assertRaises(CommandError):
+            self._deactivate('nope')
+
+    def test_reactivation_keeps_stored_default(self):
+        make('p', is_active=True, default_percentile='99')
+        self._deactivate('p')
+        call_command('activate_similarity_profile', 'p', stdout=StringIO())
+        p = SimilarityProfile.objects.get(name='p')
+        self.assertTrue(p.is_active)
+        self.assertEqual(p.default_percentile, '99')
+        self.assertEqual(get_active_profile('el', 'm', 'meth').default_percentile, '99')
 
 
 FIELDS = ['name', 'language', 'model_name', 'method', 'input_form', 'mean', 'components',
@@ -234,6 +287,66 @@ class DumpLoadTest(TestCase):
         with self.assertRaises(CommandError):
             self.load('--activate')
         self.assertEqual(SimilarityProfile.objects.count(), 0)
+
+    def _dumped(self, **over):
+        """Dump a fresh profile 'p', delete it, and rewrite the file with `over` applied."""
+        make('p')
+        if os.path.exists(self.path):
+            os.remove(self.path)
+        self.dump('p')
+        SimilarityProfile.objects.filter(name='p').delete()
+        with open(self.path, encoding='utf-8') as fh:
+            data = json.load(fh)
+        data.update(over)
+        with open(self.path, 'w', encoding='utf-8') as fh:
+            json.dump(data, fh)
+
+    def test_load_rejects_bad_percentile_keys(self):
+        for percentiles in ({'50': 0.1, '90': 0.3, '95': 0.4, '99': 0.5},
+                            dict(CAL['percentiles'], **{'98': 0.45}),
+                            {'50': 0.1, '90': 0.3, '95': 0.4, '99': 0.5, '99.90': 0.6}):
+            self._dumped(calibration=dict(CAL, percentiles=percentiles))
+            with self.assertRaises(CommandError) as ctx:
+                self.load()
+            self.assertIn('percentiles', str(ctx.exception))
+            self.assertEqual(SimilarityProfile.objects.count(), 0)
+
+    def test_load_rejects_non_finite_or_non_numeric_percentiles(self):
+        for bad in ('0.5', None, True, float('inf'), float('nan')):
+            percentiles = dict(CAL['percentiles'], **{'99': bad})
+            self._dumped(calibration=dict(CAL, percentiles=percentiles))
+            with self.assertRaises(CommandError) as ctx:
+                self.load()
+            self.assertIn("'99'", str(ctx.exception))
+            self.assertEqual(SimilarityProfile.objects.count(), 0)
+
+    def test_load_accepts_calibration_without_percentiles(self):
+        self._dumped(calibration={'seed': 1})
+        self.load()
+        self.assertEqual(SimilarityProfile.objects.get(name='p').calibration, {'seed': 1})
+
+    def test_load_rejects_default_not_a_percentile_key(self):
+        self._dumped(default_percentile='98')
+        with self.assertRaises(CommandError) as ctx:
+            self.load()
+        self.assertIn('default_percentile', str(ctx.exception))
+        self.assertEqual(SimilarityProfile.objects.count(), 0)
+        self._dumped(default_percentile='95', calibration={'seed': 1})
+        with self.assertRaises(CommandError):
+            self.load()
+        self.assertEqual(SimilarityProfile.objects.count(), 0)
+
+    def test_load_activate_refusal_says_what_to_do(self):
+        self._dumped(default_percentile=None)
+        make('live', is_active=True, default_percentile='99')
+        with self.assertRaises(CommandError) as ctx:
+            self.load('--activate')
+        message = str(ctx.exception)
+        self.assertIn('without --activate', message)
+        self.assertIn('activate_similarity_profile p --default-percentile', message)
+        self.assertIn('--clear-default-percentile', message)
+        self.assertFalse(SimilarityProfile.objects.filter(name='p').exists())
+        self.assertTrue(SimilarityProfile.objects.get(name='live').is_active)
 
     def test_load_refuses_existing_unless_replace_inactive(self):
         make('p', mean=[9.0, 9.0])

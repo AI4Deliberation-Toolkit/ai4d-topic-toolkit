@@ -145,3 +145,19 @@ def activate_profile(name, default_percentile=None, clear_default=False):
             profile.default_percentile = default_percentile
         profile.save()
         return profile
+
+
+def deactivate_profile(name):
+    """Switch `name` off, so its (language, model_name, method) has no active profile.
+
+    One transaction, row locked. `default_percentile` and `reviewed_at` are kept, so a
+    later activation restores the same behaviour. An inactive profile is left as is.
+    """
+    with transaction.atomic():
+        profile = SimilarityProfile.objects.select_for_update().filter(name=name).first()
+        if profile is None:
+            raise ProfileActivationError(f'no similarity profile named {name!r}')
+        if profile.is_active:
+            profile.is_active = False
+            profile.save(update_fields=['is_active'])
+        return profile
