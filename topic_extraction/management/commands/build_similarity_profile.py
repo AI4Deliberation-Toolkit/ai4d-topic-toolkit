@@ -121,7 +121,13 @@ class Command(BaseCommand):
 
         # 3. Model and method.
         model_name = similarity_model_name()
-        model = _load_model(model_name, options['device'])
+        device = options['device']
+        try:
+            model = _load_model(model_name, device)
+        except Exception as exc:
+            raise CommandError(
+                f'could not load the similarity model {model_name!r} on device {device!r}: {exc}'
+            ) from exc
         try:
             method = build_method(model, model_name)
         except SimilaritySettingsError as exc:

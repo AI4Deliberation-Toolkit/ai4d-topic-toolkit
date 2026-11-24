@@ -236,6 +236,19 @@ class BuildSimilarityProfileTest(NoPodMarkerMixin, TestCase):
         self._run(device='cuda')
         self.loader.assert_called_once_with(similarity_model_name(), 'cuda')
 
+    def test_model_load_failure_is_command_error(self):
+        for exc in (OSError('no such model'), RuntimeError('CUDA unavailable')):
+            with self.subTest(exc=type(exc).__name__):
+                self.loader.side_effect = exc
+                with self.assertRaises(CommandError) as cm:
+                    self._run(device='cuda')
+                message = str(cm.exception)
+                self.assertIn(similarity_model_name(), message)
+                self.assertIn('cuda', message)
+                self.assertIn(str(exc), message)
+                self.assertIs(cm.exception.__cause__, exc)
+                self.assertFalse(SimilarityProfile.objects.exists())
+
     def test_device_defaults_to_cpu(self):
         self._run()
         self.loader.assert_called_once_with(similarity_model_name(), 'cpu')
