@@ -80,8 +80,9 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
 
        OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 nice -n 10 python manage.py build_similarity_profile ...
 
-   (the values are examples; pick them for the pod's core count.) A model-load failure stops the command with a one-line error naming the model, the
-   device and the cause; check the model name and `--device`.
+   (the values are examples; pick them for the pod's core count.) A model-load failure
+   stops the command with an error naming the model, the device and the cause; check
+   the model name and `--device`.
 6. Delete the JSONL from the pod after every build, whatever the outcome (success,
    failure or Ctrl-C).
 7. Review the report: standard titles, clause centroids, calibration, evaluation.
