@@ -48,7 +48,12 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
 3. Also export the app's `SIMILARITY_*` variables. If they differ, the profile's `method`
    string differs from the one the app computes and the profile silently never applies.
    Compare the build report's `method` with the `method` of an existing `ArticleSimilarity`
-   row before activating.
+   row before activating. On a first rollout there may be no such row; then compute the
+   app's method in a Django shell run with the app's environment and compare it with the
+   report's method line:
+
+       python manage.py shell -c "from topic_extraction import similarity_vector as s; print(s.build_method(s.get_similarity_model(), s.similarity_model_name()))"
+
 4. Upload the corpus JSONL (`/path/to/corpus.jsonl`) as described in section 2.
 5. Build:
 
@@ -58,35 +63,39 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
    Building tokenises each text twice (the pre-filter and the embedding), so budget CPU
    time accordingly. A model-load failure currently surfaces as a raw traceback; check the
    model name and `--device`.
-6. Delete the JSONL from the pod.
+6. Delete the JSONL from the pod after every build, whatever the outcome (success,
+   failure or Ctrl-C).
 7. Review the report: standard titles, clause centroids, calibration, evaluation.
 8. Rebuild loop: write the titles to drop into an exclude file, rebuild with
    `--exclude-titles <file> --replace`, re-upload the JSONL for each run and delete it
-   after each run. Commit the final exclude file to the repository.
+   after each run, again whatever the outcome. Commit the final exclude file to the repository.
 
 ## 5. Activating
 
     python manage.py activate_similarity_profile <profile-name>
 
 Activate with no default percentile at first. Later, `--default-percentile <p>` sets one
-(it must be a key of the profile's calibration) and `--clear-default` removes it. Replacing
+(it must be a key of the profile's calibration) and `--clear-default-percentile` removes it. Replacing
 an active profile that has a default percentile is refused unless you restate or clear it.
 
 Read the p95 of real traffic from the `similarity step took N ms` log lines.
 
 ## 6. Dump, copy off the pod, clean up
 
-    python manage.py dump_similarity_profile <profile-name> <backup-dir>/<profile-name>.json
+    python manage.py dump_similarity_profile <profile-name> <backup-dir>/<profile-name>-<YYYY-MM-DD>.json
 
-The command refuses to overwrite an existing file. Copy the file off the pod to a backup
-location off the pod, next to your toolkit database backup (section 2 for the transfer).
+The command refuses to overwrite an existing file, so use a dated file name. Copy the file
+off the pod to a backup location off the pod and outside git, next to your toolkit
+database backup (section 2 for the transfer). After changing the default percentile
+(section 5), dump again under a new dated name and replace the off-pod copy; otherwise a
+recovery from the older dump brings the profile back with no default percentile.
 Then delete the temporary venv.
 
 ## 7. Recovery
 
 On a fresh pod database, restore the profile from the dump and activate it:
 
-    python manage.py load_similarity_profile <backup-dir>/<profile-name>.json --activate
+    python manage.py load_similarity_profile <backup-dir>/<profile-name>-<YYYY-MM-DD>.json --activate
 
 Without `--activate` the profile loads inactive. `--replace` overwrites an existing
 inactive profile of the same name; an active profile is never replaced.

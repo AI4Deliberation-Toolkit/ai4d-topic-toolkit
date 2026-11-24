@@ -7,13 +7,13 @@ from topic_extraction.similarity_profile import ProfileActivationError, activate
 
 class Command(BaseCommand):
     help = ('Activate a similarity profile. Example: python manage.py activate_similarity_profile '
-            '<profile-name> [--default-percentile 95 | --clear-default]')
+            '<profile-name> [--default-percentile 95 | --clear-default-percentile]')
 
     def add_arguments(self, parser):
         parser.add_argument('name')
         parser.add_argument('--default-percentile', default=None,
                             help='Default percentile, a key of the profile calibration')
-        parser.add_argument('--clear-default', action='store_true',
+        parser.add_argument('--clear-default-percentile', dest='clear_default', action='store_true',
                             help='Clear the default percentile')
 
     def handle(self, *args, **options):

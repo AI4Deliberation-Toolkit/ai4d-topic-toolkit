@@ -102,7 +102,7 @@ class ActivateTest(TestCase):
             activate_profile('p', default_percentile='95', clear_default=True)
         with self.assertRaises(CommandError):
             call_command('activate_similarity_profile', 'p', '--default-percentile', '95',
-                         '--clear-default', stdout=StringIO())
+                         '--clear-default-percentile', stdout=StringIO())
 
     def test_database_refuses_second_active(self):
         make('a', is_active=True)
