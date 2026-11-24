@@ -65,6 +65,17 @@ class SplitPiecesTest(SimpleTestCase):
     def test_whitespace_only_gives_no_pieces(self):
         self.assertEqual(split_pieces(FakeTokenizer(), '   \n', 120, 8), [])
 
+    def test_tokenizer_called_with_verbose_false(self):
+        calls = []
+
+        def tok(text, **kwargs):
+            calls.append(kwargs)
+            return {'offset_mapping': [(0, 2)]}
+
+        split_pieces(tok, 'hi', 120, 8)
+        self.assertEqual(len(calls), 1)
+        self.assertIs(calls[0].get('verbose'), False)
+
 
 class EmbedTextsTest(SimpleTestCase):
     TEXT = ' '.join(f'word{i}' for i in range(300))

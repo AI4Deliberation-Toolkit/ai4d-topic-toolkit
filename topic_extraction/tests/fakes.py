@@ -23,7 +23,8 @@ class FakeTokenizer:
     num_special_tokens_to_add.
     """
 
-    def __call__(self, text, add_special_tokens=True, return_offsets_mapping=False):
+    def __call__(self, text, add_special_tokens=True, return_offsets_mapping=False,
+                 verbose=True):
         spans = [m.span() for m in re.finditer(r'\S+', text)]
         out = {'input_ids': list(range(1, len(spans) + 1))}
         if return_offsets_mapping:

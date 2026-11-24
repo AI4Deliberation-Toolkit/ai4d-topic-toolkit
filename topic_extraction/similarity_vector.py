@@ -75,8 +75,10 @@ def build_method(model, model_name: str) -> str:
 
 
 def split_pieces(tokenizer, text: str, piece_tokens: int, max_pieces: int) -> list[str]:
+    # verbose=False: we cut the pieces ourselves, so the tokenizer's "sequence
+    # longer than the maximum" warning is meaningless here.
     offsets = tokenizer(text, add_special_tokens=False,
-                        return_offsets_mapping=True)['offset_mapping']
+                        return_offsets_mapping=True, verbose=False)['offset_mapping']
     pieces = []
     for start in range(0, len(offsets), piece_tokens):
         end = min(start + piece_tokens, len(offsets))
