@@ -13,3 +13,10 @@ class LanguageSettingsTest(TestCase):
 
     def test_lang_detect_min_chars_is_positive(self):
         self.assertGreater(settings.LANG_DETECT_MIN_CHARS, 0)
+
+
+class LoggingSettingsTest(TestCase):
+    def test_console_handler_has_timestamped_format(self):
+        handler = settings.LOGGING['handlers']['console']
+        formatter = settings.LOGGING['formatters'][handler['formatter']]
+        self.assertEqual(formatter['format'], '%(asctime)s %(levelname)s %(name)s %(message)s')

@@ -115,9 +115,15 @@ SIMILARITY_MAX_PIECES = int(config('SIMILARITY_MAX_PIECES', default='8'))
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
+    'formatters': {
+        'timestamped': {
+            'format': '%(asctime)s %(levelname)s %(name)s %(message)s',
+        },
+    },
     'handlers': {
         'console': {
             'class': 'logging.StreamHandler',
+            'formatter': 'timestamped',
         },
     },
     'loggers': {

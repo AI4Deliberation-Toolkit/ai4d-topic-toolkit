@@ -156,14 +156,25 @@ def _store_similarity(platform: str, article_id: str, language: str, article: st
 
     A settings error (misconfigured model or window) leaves any stored row in
     place; any other failure deletes the stored row so no stale vector, group
-    or title key survives. Comments are never used here. Log messages carry
+    or title key survives. A blank article is an expected input: its stored row
+    is deleted and the skip is logged at INFO. Comments are never used here. Log messages carry
     no article text, title, group or ids.
     """
     start = time.monotonic()
     try:
         if not article.strip():
-            # A title alone must not produce a vector (shared headings would match).
-            raise ValueError('article is blank')
+            # An expected input, not a failure: a title alone must not produce a
+            # vector (shared headings would match), so drop any stored row.
+            try:
+                with transaction.atomic():
+                    ArticleSimilarity.objects.filter(
+                        platform=platform, article_id=article_id).delete()
+            except Exception:
+                logger.exception('Could not remove the stored similarity row')
+            else:
+                logger.info('Similarity step skipped: blank article; '
+                            'stored similarity row removed')
+            return
         title = _blank_to_none(title)
         group = _blank_to_none(group)
         sim = similarity_vector.compute_similarity_vector(article, title)

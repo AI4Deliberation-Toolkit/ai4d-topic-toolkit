@@ -119,10 +119,13 @@ def find_similar(
         source_standard = bool(profile.standard_mask(
             source_centred, [source.title_key], [source.title_key_version])[0])
 
+    # The threshold of step 6, known now so the early returns report it too.
+    threshold = _threshold(options, profile)
+
     if not candidates:
         return SimilarityResponse(
             results=[], profile=profile_name,
-            source_standard_clause=source_standard, threshold=None)
+            source_standard_clause=source_standard, threshold=threshold)
 
     # Scores and z over the topic-filtered pool.
     candidate_raw = np.asarray(
@@ -147,15 +150,14 @@ def find_similar(
         if source_standard:
             return SimilarityResponse(
                 results=[], profile=profile_name,
-                source_standard_clause=True, threshold=None)
+                source_standard_clause=True, threshold=threshold)
         keep = [i for i in keep if not standard[i]]
 
     # 5. Group exclusion (ungrouped candidates are never dropped).
     if options.exclude_same_group and source.group is not None:
         keep = [i for i in keep if candidates[i].group != source.group]
 
-    # 6. Threshold, on the unrounded score.
-    threshold = _threshold(options, profile)
+    # 6. Threshold (computed above), on the unrounded score.
     if threshold is not None:
         keep = [i for i in keep if scores[i] >= threshold]
 

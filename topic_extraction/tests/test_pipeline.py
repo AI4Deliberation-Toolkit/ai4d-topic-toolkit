@@ -400,6 +400,7 @@ class PipelineArticleEmbeddingIntegrationTest(StubSimilarityMixin, TestCase):
 
 COMPUTE = 'topic_extraction.similarity_vector.compute_similarity_vector'
 ARTICLE = 'Το κείμενο του άρθρου για την εκπαίδευση'
+BLANK_MESSAGE = 'Similarity step skipped: blank article; stored similarity row removed'
 
 
 class PipelineSimilarityTest(StubSimilarityMixin, TestCase):
@@ -610,14 +611,57 @@ class PipelineWhitespaceArticleTest(TestCase):
                 patch('topic_extraction.pipeline.detect_language', return_value=('el', 'default')), \
                 patch('topic_extraction.pipeline._get_extractor', return_value=extractor), \
                 patch('topic_extraction.pipeline.normalize', return_value=[]), \
-                self.assertLogs('topic_extraction.pipeline', 'ERROR') as logs:
+                self.assertLogs('topic_extraction.pipeline', 'INFO') as logs:
             record = pipeline.run('art-ws', 'opengov', '   ', [], title=title, group='c1')
         self.assertTrue(ArticleTopic.objects.filter(pk=record.pk).exists())
         self.assertFalse(ArticleSimilarity.objects.filter(
             platform='opengov', article_id='art-ws').exists())
+        self._assert_blank_logs(logs, title)
+
+    def _assert_blank_logs(self, logs, title):
+        messages = [r.getMessage() for r in logs.records]
+        self.assertIn(BLANK_MESSAGE, messages)
+        self.assertEqual(
+            len([m for m in messages if re.fullmatch(r'similarity step took \d+ ms', m)]), 1)
         for r in logs.records:
-            text = r.getMessage() + (str(r.exc_info[1]) if r.exc_info else '')
+            self.assertEqual(r.levelname, 'INFO')
+            self.assertIsNone(r.exc_info)
+            text = r.getMessage()
             self.assertNotIn(title, text)
             self.assertNotIn('Έναρξη', text)
             self.assertNotIn('art-ws', text)
             self.assertNotIn('c1', text)
+
+    def _run_blank(self, title, **patches):
+        extractor = MagicMock(spec=['extract'])
+        extractor.extract.return_value = []
+        compute = MagicMock(side_effect=AssertionError('compute must not run for a blank article'))
+        with patch('topic_extraction.similarity_vector.compute_similarity_vector', compute), \
+                patch('topic_extraction.pipeline.detect_language', return_value=('el', 'default')), \
+                patch('topic_extraction.pipeline._get_extractor', return_value=extractor), \
+                patch('topic_extraction.pipeline.normalize', return_value=[]):
+            return pipeline.run('art-ws', 'opengov', '\n\t ', [], title=title, group='c1')
+
+    def test_blank_article_logs_info_without_traceback(self):
+        title = 'Άρθρο 2 Έναρξη ισχύος'
+        with self.assertLogs('topic_extraction.pipeline', 'INFO') as logs:
+            record = self._run_blank(title)
+        self.assertTrue(ArticleTopic.objects.filter(pk=record.pk).exists())
+        self._assert_blank_logs(logs, title)
+
+    def test_blank_article_failed_delete_is_logged_as_exception(self):
+        title = 'Άρθρο 2 Έναρξη ισχύος'
+        with patch.object(ArticleSimilarity.objects, 'filter',
+                          side_effect=DatabaseError('delete failed')), \
+                self.assertLogs('topic_extraction.pipeline', 'INFO') as logs:
+            record = self._run_blank(title)
+        self.assertTrue(ArticleTopic.objects.filter(pk=record.pk).exists())
+        errors = [r for r in logs.records if r.levelname == 'ERROR']
+        self.assertEqual(len(errors), 1)
+        self.assertIsNotNone(errors[0].exc_info)
+        messages = [r.getMessage() for r in logs.records]
+        self.assertEqual(
+            len([m for m in messages if re.fullmatch(r'similarity step took \d+ ms', m)]), 1)
+        for m in messages:
+            self.assertNotIn('art-ws', m)
+            self.assertNotIn('Έναρξη', m)

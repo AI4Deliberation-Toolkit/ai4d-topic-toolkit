@@ -187,7 +187,26 @@ class FindSimilarEmptyPoolTest(TestCase):
         self.assertEqual(response.results, [])
         self.assertEqual(response.profile, 'p1')
         self.assertTrue(response.source_standard_clause)
-        self.assertIsNone(response.threshold)
+        self.assertEqual(response.threshold, PERCENTILES['90'])
+
+    def test_empty_pool_reports_min_score_threshold(self):
+        _row('src', [1.0, 0.0])
+        response = find_similar('opengov', 'src', SimilarOptions(min_score=0.42))
+        self.assertEqual(response.results, [])
+        self.assertEqual(response.threshold, 0.42)
+
+    def test_empty_pool_after_topic_filter_reports_threshold(self):
+        call_command('seed_taxonomy')
+        _profile([0, 0, 0], percentiles=PERCENTILES)
+        _row('src', [1.0, 0.0, 0.0])
+        _row('c1', [0.9, 0.1, 0.0])
+        response = find_similar(
+            'opengov', 'src', SimilarOptions(topic_slug='housing', min_score=0.25))
+        self.assertEqual(response.results, [])
+        self.assertEqual(response.threshold, 0.25)
+        response = find_similar(
+            'opengov', 'src', SimilarOptions(topic_slug='housing', min_percentile='99'))
+        self.assertEqual(response.threshold, PERCENTILES['99'])
 
 
 class FindSimilarZScoreTest(TestCase):
@@ -351,6 +370,18 @@ class ProfileTest(TestCase):
         self.assertEqual(response.results, [])
         self.assertTrue(response.source_standard_clause)
         self.assertEqual(response.profile, 'p1')
+        self.assertEqual(response.threshold, PERCENTILES['50'])
+
+    def test_standard_source_reports_min_score_threshold(self):
+        _profile([0, 0, 0], standard_titles=['εναρξη ισχυος'],
+                 percentiles=PERCENTILES, default='50')
+        _row('src', [1, 0, 0], title_key=STANDARD, version=1)
+        _row('c1', _at(0.9))
+        response = find_similar('opengov', 'src', SimilarOptions(min_score=0.33))
+        self.assertEqual(response.results, [])
+        self.assertTrue(response.source_standard_clause)
+        self.assertEqual(response.threshold, 0.33)
+        response = find_similar('opengov', 'src', SimilarOptions(no_threshold=True))
         self.assertIsNone(response.threshold)
 
     def test_standard_source_detected_by_centroid(self):
