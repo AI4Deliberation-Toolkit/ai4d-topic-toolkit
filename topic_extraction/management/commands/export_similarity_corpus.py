@@ -19,7 +19,8 @@ class Command(BaseCommand):
         add_force_argument(parser)
         parser.add_argument('--source', default=None,
                             help='Opengov parquet (default: settings.OPENGOV_PARQUET_PATH)')
-        parser.add_argument('--output', required=True, help='JSONL file to write')
+        parser.add_argument('--output', required=True,
+                            help='JSONL file to write (must not exist; never overwritten)')
 
     def handle(self, *args, **options):
         refuse_on_pod(options, 'a corpus export file')
@@ -28,14 +29,25 @@ class Command(BaseCommand):
 
         if not os.path.exists(source):
             raise CommandError(f'Source file not found: {source!r}')
+        tmp = output + '.tmp'
+        for path in (output, tmp):
+            if os.path.lexists(path):
+                raise CommandError(f'{path!r} already exists; not overwritten. '
+                                   'Move it away or choose another --output.')
+        try:
+            out_file = open(output, 'x', encoding='utf-8')
+        except FileExistsError:
+            raise CommandError(f'{output!r} already exists; not overwritten.')
+        except OSError as e:
+            raise CommandError(f'cannot create {output!r}: {e}')
 
         consultations, ministries = set(), set()
         dates = []
         count = 0
         try:
-            with open(output, 'w', encoding='utf-8') as f:
+            with out_file as f:
                 f.write('\n')  # placeholder for the header, rewritten below
-                for art in iter_corpus_articles(source):
+                for art in iter_corpus_articles(source, require_metadata=True):
                     f.write(json.dumps({
                         'consultation_id': art.consultation_id,
                         'ministry': art.ministry,
@@ -56,14 +68,12 @@ class Command(BaseCommand):
                 'articles': count,
                 'ministries': len(ministries),
             }, ensure_ascii=False)
-            self._write_with_header(output, header)
+            self._write_with_header(output, tmp, header)
         except ValueError as e:
-            if os.path.exists(output):
-                os.remove(output)
+            self._remove(output, tmp)
             raise CommandError(str(e))
         except BaseException:
-            if os.path.exists(output):
-                os.remove(output)
+            self._remove(output, tmp)
             raise
 
         self.stdout.write(self.style.SUCCESS(
@@ -72,10 +82,18 @@ class Command(BaseCommand):
         ))
 
     @staticmethod
-    def _write_with_header(path, header):
+    def _remove(*paths):
+        """Remove this run's partial files; a failed removal must not hide the original error."""
+        for path in paths:
+            try:
+                os.remove(path)
+            except OSError:  # includes FileNotFoundError
+                pass
+
+    @staticmethod
+    def _write_with_header(path, tmp, header):
         """Replace the blank first line with the header (streaming, no full-file load)."""
-        tmp = path + '.tmp'
-        with open(path, encoding='utf-8') as src, open(tmp, 'w', encoding='utf-8') as dst:
+        with open(path, encoding='utf-8') as src, open(tmp, 'x', encoding='utf-8') as dst:
             src.readline()
             dst.write(header + '\n')
             for line in src:

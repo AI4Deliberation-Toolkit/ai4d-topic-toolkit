@@ -41,32 +41,42 @@ class CorpusArticle:
     body: str
 
 
-def iter_corpus_articles(source: str) -> Iterator[CorpusArticle]:
+REQUIRED_COLUMNS = (
+    'consultation_id',
+    'articles.list.element.article_id', 'articles.list.element.title',
+    'articles.list.element.body_text',
+)
+METADATA_COLUMNS = ('start_date', 'ministry.code')
+
+
+def iter_corpus_articles(source: str, require_metadata: bool = True) -> Iterator[CorpusArticle]:
     """Yield every non-empty article with its consultation's ministry and start date.
 
     Reads only the needed nested columns, never the comments (which make the full
     `articles` column several GB). Title and body are stripped; articles with
     neither are skipped.
+
+    The consultation id and the article columns are always required. The ministry
+    code and start date are required only with `require_metadata` (the similarity
+    corpus export needs them); without it, a missing one gives None.
     """
     if not os.path.exists(source):
         raise FileNotFoundError(f'Parquet source not found: {source!r}')
 
     import pyarrow.parquet as pq
 
-    columns = [
-        'consultation_id', 'start_date', 'ministry.code',
-        'articles.list.element.article_id', 'articles.list.element.title',
-        'articles.list.element.body_text',
-    ]
     parquet_file = pq.ParquetFile(source)
     # read(columns=...) silently drops paths it cannot find, which would yield
     # zero articles for a differently laid out file; fail loudly instead.
     present = {parquet_file.schema.column(i).path for i in range(len(parquet_file.schema))}
-    missing = [c for c in columns if c not in present]
+    required = list(REQUIRED_COLUMNS) + (list(METADATA_COLUMNS) if require_metadata else [])
+    missing = [c for c in required if c not in present]
     if missing:
         raise ValueError(
             f'Parquet {source!r} lacks expected columns: {", ".join(missing)}'
         )
+    optional = [c for c in METADATA_COLUMNS if c in present]
+    columns = ['consultation_id'] + optional + list(REQUIRED_COLUMNS[1:])
     table = parquet_file.read(columns=columns)
     for row in table.to_pylist():
         ministry = (row.get('ministry') or {}).get('code')
@@ -101,7 +111,7 @@ class OpengovIngestor(BaseIngestor):
 
     def load(self, source: str) -> list[Conversation]:
         conversations: list[Conversation] = []
-        for art in iter_corpus_articles(source):
+        for art in iter_corpus_articles(source, require_metadata=False):
             # Anonymization hook: scrub title/body here before assembling
             # the Conversation when post_to_external services becomes
             # part of the corpus_pass flow. See topic_extraction/anonymization.py.

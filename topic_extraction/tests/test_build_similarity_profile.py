@@ -298,6 +298,21 @@ class BuildSimilarityProfileTest(NoPodMarkerMixin, TestCase):
             self._run(components=self.model.dim + 1)
         self.assertFalse(SimilarityProfile.objects.exists())
 
+    def test_min_consultations_below_floor_is_command_error(self):
+        for value in (1, 4):
+            with self.assertRaisesMessage(CommandError, '--min-consultations'):
+                self._run(min_consultations=value)
+        path = self._write_corpus(_seed_articles())
+        with self.assertRaises(CommandError):
+            call_command('build_similarity_profile', '--input', path, '--language', 'el',
+                         '--name', 'n', '--min-consultations', '4', stdout=StringIO())
+        self.loader.assert_not_called()
+        self.assertFalse(SimilarityProfile.objects.exists())
+
+    def test_min_consultations_at_floor_allowed(self):
+        self._run(min_consultations=5)
+        self.assertEqual(SimilarityProfile.objects.count(), 1)
+
     def test_zero_components_allowed(self):
         self._run(components=0)
         self.assertEqual(SimilarityProfile.objects.get().components, [])

@@ -307,16 +307,68 @@ class IterCorpusArticlesTest(TestCase):
         self.assertIn('articles.list.element.title', str(ctx.exception))
         self.assertIn('articles.list.element.body_text', str(ctx.exception))
 
-    def test_missing_ministry_raises_naming_path(self):
+    def test_legacy_nested_layout_fails_load_and_iter_articles(self):
         import pyarrow as pa
         import pyarrow.parquet as pq
-        from topic_extraction.ingestors.opengov import OpengovIngestor
+        from topic_extraction.ingestors.opengov import OpengovIngestor, iter_articles
         table = pa.Table.from_pylist([{
             'consultation_id': 1,
-            'start_date': datetime(2024, 1, 1),
             'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}],
         }])
-        pq.write_table(table, self.parquet_path)
+        pq.write_table(table, self.parquet_path, use_compliant_nested_type=False)
         with self.assertRaises(ValueError) as ctx:
             OpengovIngestor().load(self.parquet_path)
+        self.assertIn('articles.list.element.title', str(ctx.exception))
+        self.assertNotIn('ministry.code', str(ctx.exception))
+        self.assertNotIn('start_date', str(ctx.exception))
+        with self.assertRaises(ValueError):
+            list(iter_articles(self.parquet_path))
+
+    def _write_without(self, *drop):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        row = {
+            'consultation_id': 1,
+            'start_date': datetime(2024, 1, 1),
+            'ministry': {'code': 'm'},
+            'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}],
+        }
+        for key in drop:
+            del row[key]
+        pq.write_table(pa.Table.from_pylist([row]), self.parquet_path)
+
+    def test_missing_ministry_load_succeeds_metadata_reader_fails(self):
+        from topic_extraction.ingestors.opengov import (
+            CorpusArticle, OpengovIngestor, iter_articles, iter_corpus_articles,
+        )
+        self._write_without('ministry')
+        self.assertEqual(OpengovIngestor().load(self.parquet_path),
+                         [Conversation('1:1', 'opengov', 'T\n\nB', [])])
+        self.assertEqual(len(list(iter_articles(self.parquet_path))), 1)
+        self.assertEqual(
+            list(iter_corpus_articles(self.parquet_path, require_metadata=False)),
+            [CorpusArticle(1, 1, None, datetime(2024, 1, 1), 'T', 'B')])
+        with self.assertRaises(ValueError) as ctx:
+            list(iter_corpus_articles(self.parquet_path))
         self.assertIn('ministry.code', str(ctx.exception))
+
+    def test_missing_start_date_load_succeeds_metadata_reader_fails(self):
+        from topic_extraction.ingestors.opengov import (
+            CorpusArticle, OpengovIngestor, iter_corpus_articles,
+        )
+        self._write_without('start_date')
+        self.assertEqual(OpengovIngestor().load(self.parquet_path),
+                         [Conversation('1:1', 'opengov', 'T\n\nB', [])])
+        self.assertEqual(
+            list(iter_corpus_articles(self.parquet_path, require_metadata=False)),
+            [CorpusArticle(1, 1, 'm', None, 'T', 'B')])
+        with self.assertRaises(ValueError) as ctx:
+            list(iter_corpus_articles(self.parquet_path, require_metadata=True))
+        self.assertIn('start_date', str(ctx.exception))
+
+    def test_missing_consultation_id_always_fails(self):
+        from topic_extraction.ingestors.opengov import OpengovIngestor
+        self._write_without('consultation_id')
+        with self.assertRaises(ValueError) as ctx:
+            OpengovIngestor().load(self.parquet_path)
+        self.assertIn('consultation_id', str(ctx.exception))

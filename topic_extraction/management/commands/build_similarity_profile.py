@@ -27,6 +27,9 @@ from topic_extraction.similarity_vector import (
 )
 
 EMBED_CHUNK = 512  # texts per embed_texts call
+# Below this, nearly every corpus title becomes a stored "standard title", and the
+# profile would no longer hold aggregates only (spec §8).
+MIN_CONSULTATIONS_FLOOR = 5
 
 
 def _load_model(model_name: str, device: str):
@@ -70,7 +73,9 @@ class Command(BaseCommand):
         parser.add_argument('--min-consultations', type=_positive_int,
                             default=DEFAULT_MIN_CONSULTATIONS,
                             help='Consultations a title needs to be learned as standard '
-                                 f'(default {DEFAULT_MIN_CONSULTATIONS})')
+                                 f'(default {DEFAULT_MIN_CONSULTATIONS}, at least '
+                                 f'{MIN_CONSULTATIONS_FLOOR}: lower values would store nearly '
+                                 'every corpus title in the profile)')
         parser.add_argument('--exclude-titles', default=None,
                             help='File of titles to drop from the standard list (one per line)')
         parser.add_argument('--seed', type=int, default=DEFAULT_SEED,
@@ -95,6 +100,11 @@ class Command(BaseCommand):
                                    '(inactive profiles only)')
         if language not in settings.TOPIC_LANGUAGES:
             raise CommandError(f'--language {language!r} is not one of {settings.TOPIC_LANGUAGES}')
+        if options['min_consultations'] < MIN_CONSULTATIONS_FLOOR:
+            raise CommandError(
+                f'--min-consultations must be at least {MIN_CONSULTATIONS_FLOOR} '
+                f'(got {options["min_consultations"]}); lower values would store nearly every '
+                'corpus title in the profile')
         exclude_path = options['exclude_titles']
         if exclude_path is not None and not os.path.isfile(exclude_path):
             raise CommandError(f'exclude file not found: {exclude_path!r}')

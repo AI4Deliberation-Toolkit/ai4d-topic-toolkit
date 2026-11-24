@@ -85,6 +85,78 @@ class ExportSimilarityCorpusTest(NoPodMarkerMixin, TestCase):
             self._run()
         self.assertFalse(os.path.exists(self.output))
 
+    def _write_parquet(self, row, **kwargs):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        pq.write_table(pa.Table.from_pylist([row]), self.parquet, **kwargs)
+
+    def test_missing_ministry_is_command_error(self):
+        self._write_parquet({'consultation_id': 1, 'start_date': datetime(2024, 1, 1),
+                             'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}]})
+        with self.assertRaises(CommandError) as ctx:
+            self._run()
+        self.assertIn('ministry.code', str(ctx.exception))
+        self.assertFalse(os.path.exists(self.output))
+        self.assertFalse(os.path.exists(self.output + '.tmp'))
+
+    def test_missing_start_date_is_command_error(self):
+        self._write_parquet({'consultation_id': 1, 'ministry': {'code': 'm'},
+                             'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}]})
+        with self.assertRaises(CommandError) as ctx:
+            self._run()
+        self.assertIn('start_date', str(ctx.exception))
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_legacy_nested_layout_is_command_error(self):
+        self._write_parquet({'consultation_id': 1, 'start_date': datetime(2024, 1, 1),
+                             'ministry': {'code': 'm'},
+                             'articles': [{'article_id': 1, 'title': 'T', 'body_text': 'B'}]},
+                            use_compliant_nested_type=False)
+        with self.assertRaises(CommandError) as ctx:
+            self._run()
+        self.assertIn('articles.list.element.title', str(ctx.exception))
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_refuses_existing_output_and_leaves_it(self):
+        with open(self.output, 'w', encoding='utf-8') as f:
+            f.write('keep me\n')
+        with self.assertRaises(CommandError) as ctx:
+            self._run()
+        self.assertIn('exists', str(ctx.exception))
+        with open(self.output, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'keep me\n')
+
+    def test_refuses_existing_tmp_and_leaves_it(self):
+        with open(self.output + '.tmp', 'w', encoding='utf-8') as f:
+            f.write('keep me\n')
+        with self.assertRaises(CommandError):
+            self._run()
+        self.assertFalse(os.path.exists(self.output))
+        with open(self.output + '.tmp', encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'keep me\n')
+
+    def test_failure_while_reading_removes_partial_output(self):
+        from topic_extraction.ingestors.opengov import iter_corpus_articles as real
+
+        def failing(*args, **kwargs):
+            yield from real(*args, **kwargs)
+            raise RuntimeError('read failed')
+
+        with patch('topic_extraction.management.commands.export_similarity_corpus'
+                   '.iter_corpus_articles', failing):
+            with self.assertRaises(RuntimeError):
+                self._run()
+        self.assertFalse(os.path.exists(self.output))
+        self.assertFalse(os.path.exists(self.output + '.tmp'))
+
+    def test_failure_while_writing_header_removes_output_and_tmp(self):
+        with patch('topic_extraction.management.commands.export_similarity_corpus.os.replace',
+                   side_effect=OSError('disk full')):
+            with self.assertRaises((OSError, CommandError)):
+                self._run()
+        self.assertFalse(os.path.exists(self.output))
+        self.assertFalse(os.path.exists(self.output + '.tmp'))
+
     def test_missing_source_leaves_no_output(self):
         with self.assertRaises(CommandError):
             call_command('export_similarity_corpus', source=os.path.join(self.tmpdir.name, 'nope'),
