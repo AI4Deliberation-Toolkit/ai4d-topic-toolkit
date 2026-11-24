@@ -160,6 +160,8 @@ class Command(BaseCommand):
         max_pieces = settings.SIMILARITY_MAX_PIECES
         kept, texts = [], []
         for row in rows:
+            if not row.body.strip():
+                continue
             text = row.body if options['body_only'] else compose_input(row.body, row.title)
             if split_pieces(model.tokenizer, text, piece_tokens, max_pieces):
                 kept.append(row)

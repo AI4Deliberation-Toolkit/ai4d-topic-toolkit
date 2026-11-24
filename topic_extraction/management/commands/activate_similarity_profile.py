@@ -2,6 +2,7 @@
 language, model and method in one transaction. Not pod-guarded."""
 from django.core.management.base import BaseCommand, CommandError
 
+from topic_extraction.models import ArticleSimilarity
 from topic_extraction.similarity_profile import ProfileActivationError, activate_profile
 
 
@@ -26,3 +27,13 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f'Profile {profile.name!r} is active (default percentile: '
             f'{profile.default_percentile or "none"}).'))
+        matching = ArticleSimilarity.objects.filter(
+            language=profile.language, model_name=profile.model_name,
+            method=profile.method).count()
+        if matching:
+            self.stdout.write(f'{matching} stored similarity rows match this profile\'s '
+                              'language, model and method.')
+        else:
+            self.stdout.write(self.style.WARNING(
+                "WARNING: no stored similarity rows match this profile's language/model/method "
+                '- check the model and method against the app (see docker/pod/README.md).'))

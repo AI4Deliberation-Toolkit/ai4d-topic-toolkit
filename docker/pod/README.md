@@ -43,16 +43,27 @@ You decide whether any of those rows are deleted; nothing in this runbook delete
 The build needs a GPU and the app's database, so it runs in a temporary virtualenv:
 
 1. Create a temporary venv with a CUDA build of torch, then install `requirements.txt`.
+   Install the app's exact versions of `sentence-transformers`, `transformers` and
+   `tokenizers`, otherwise build-time and query-time vectors can drift: take `pip freeze`
+   from the running app's environment and install it in the venv, swapping only torch for
+   the CUDA build.
 2. Export, in the venv shell, the app's settings module and its database environment
    variables, copied from the running app's environment.
-3. Also export the app's `SIMILARITY_*` variables. If they differ, the profile's `method`
-   string differs from the one the app computes and the profile silently never applies.
-   Compare the build report's `method` with the `method` of an existing `ArticleSimilarity`
-   row before activating. On a first rollout there may be no such row; then compute the
-   app's method in a Django shell run with the app's environment and compare it with the
-   report's method line:
+3. Also export `EMBEDDING_MODEL_NAME` and all of the app's `SIMILARITY_*` variables. If
+   they differ, the profile is built for a different model or method than the app uses. A
+   profile is matched on (language, model, method), and the `method` string does not
+   contain the model name, so a different model gives a profile that activates but never
+   applies (`profile: null` in every response). Compare BOTH lines of the build report's
+   "Model" section (`model: ... method: ...`) with the app's. For the method, compare with
+   the `method` of an existing `ArticleSimilarity` row before activating; for the model
+   name, and on a first rollout when there is no such row, print both in a Django shell
+   run in the RUNNING APP's environment (where gunicorn runs), not in the build venv,
+   otherwise it compares the venv with itself:
 
-       python manage.py shell -c "from topic_extraction import similarity_vector as s; print(s.build_method(s.get_similarity_model(), s.similarity_model_name()))"
+       python manage.py shell -c "from topic_extraction import similarity_vector as s; print(s.similarity_model_name()); print(s.build_method(s.get_similarity_model(), s.similarity_model_name()))"
+
+   This loads the model (roughly 0.5-1 GB RAM, seconds to tens of seconds, and a download
+   if the model is not cached), so run it when the app host has the headroom.
 
 4. Upload the corpus JSONL (`/path/to/corpus.jsonl`) as described in section 2.
 5. Build:
@@ -60,6 +71,7 @@ The build needs a GPU and the app's database, so it runs in a temporary virtuale
        python manage.py build_similarity_profile --input /path/to/corpus.jsonl \
            --language <language> --name <profile-name> --body-only --device cuda
 
+   A build takes minutes on a GPU; `--device cpu` works but takes hours.
    Building tokenises each text twice (the pre-filter and the embedding), so budget CPU
    time accordingly. A model-load failure currently surfaces as a raw traceback; check the
    model name and `--device`.

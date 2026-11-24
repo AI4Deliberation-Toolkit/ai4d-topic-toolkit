@@ -49,7 +49,7 @@ class AppliedProfile:
             [c['threshold'] for c in clauses], dtype=np.float32).reshape(-1)
         percentiles = {
             k: float(v)
-            for k, v in (profile.calibration or {}).get('percentiles', {}).items()
+            for k, v in ((profile.calibration or {}).get('percentiles') or {}).items()
         }
         return cls(
             name=profile.name,

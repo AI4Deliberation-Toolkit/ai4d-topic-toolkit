@@ -9,7 +9,7 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from topic_extraction.models import SimilarityProfile
+from topic_extraction.models import ArticleSimilarity, SimilarityProfile
 from topic_extraction.similarity_profile import ProfileActivationError, activate_profile
 
 CAL = {'seed': 1, 'sample_size': 10,
@@ -114,6 +114,37 @@ class ActivateTest(TestCase):
 FIELDS = ['name', 'language', 'model_name', 'method', 'input_form', 'mean', 'components',
           'standard_titles', 'title_key_version', 'excluded_titles', 'clause_centroids',
           'calibration', 'default_percentile', 'corpus_summary', 'reviewed_at', 'created_at']
+
+
+class ActivateRowCountTest(TestCase):
+    def _row(self, article_id, **over):
+        data = dict(platform='p', article_id=article_id, language='el', vector=[0.1],
+                    model_name='m', method='meth')
+        data.update(over)
+        return ArticleSimilarity.objects.create(**data)
+
+    def test_prints_count_of_matching_rows(self):
+        make('p')
+        self._row('1')
+        self._row('2')
+        self._row('3', model_name='other')
+        out = StringIO()
+        call_command('activate_similarity_profile', 'p', stdout=out)
+        text = out.getvalue()
+        self.assertIn('2 stored similarity rows match', text)
+        self.assertNotIn('WARNING', text)
+
+    def test_warns_when_no_rows_match_and_still_succeeds(self):
+        make('p')
+        self._row('1', method='different')
+        out = StringIO()
+        call_command('activate_similarity_profile', 'p', stdout=out)
+        text = out.getvalue()
+        self.assertIn('WARNING', text)
+        self.assertIn("no stored similarity rows match this profile's language/model/method",
+                      text)
+        self.assertIn('docker/pod/README.md', text)
+        self.assertTrue(SimilarityProfile.objects.get(name='p').is_active)
 
 
 class DumpLoadTest(TestCase):

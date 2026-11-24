@@ -141,6 +141,11 @@ class ActiveProfileTest(TestCase):
         self.assertEqual(p.percentiles, {'50': 0.1, '99.9': 0.9})
         self.assertEqual(p.default_percentile, '95')
 
+    def test_from_model_null_percentiles(self):
+        _make(calibration={'percentiles': None})
+        p = get_active_profile('el', 'm', 'mean')
+        self.assertEqual(p.percentiles, {})
+
     def test_from_model_empty(self):
         _make()
         p = get_active_profile('el', 'm', 'mean')

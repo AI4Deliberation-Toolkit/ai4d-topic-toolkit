@@ -249,6 +249,16 @@ class BuildSimilarityProfileTest(NoPodMarkerMixin, TestCase):
         profile = SimilarityProfile.objects.get()
         self.assertEqual(profile.corpus_summary['articles'], 40)
 
+    def test_empty_body_skipped_in_title_body_mode(self):
+        articles = _seed_articles() + _ordinary_articles()
+        articles.append({'consultation_id': 'o1', 'ministry': None,
+                         'title': 'ΜοναδικόςΤίτλοςΚενού', 'body': '   '})
+        out = self._run(articles=articles)
+        self.assertRegex(out, r'[Ss]kipped[^\n]*: 1\b')
+        texts = [t for call in self.model.calls for t in call['texts']]
+        self.assertFalse(any('ΜοναδικόςΤίτλοςΚενού' in t for t in texts))
+        self.assertEqual(SimilarityProfile.objects.get().corpus_summary['articles'], 40)
+
     def test_too_small_corpus_is_command_error(self):
         with self.assertRaisesMessage(CommandError, 'corpus too small'):
             self._run(articles=_seed_articles())
