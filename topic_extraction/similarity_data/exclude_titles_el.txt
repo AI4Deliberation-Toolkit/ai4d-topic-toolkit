@@ -1,0 +1,22 @@
+# Greek article titles that must NOT count as standard clauses in the similarity profile.
+#
+# Format:
+# - one title per line, written as it appears on the platform or already normalised;
+#   each line is normalised with the extract rules when read (accents, case,
+#   "Άρθρο N" prefixes and numbering are removed), so "Άρθρο 3 Σκοπός" means "σκοπος";
+# - blank lines and lines starting with # are ignored;
+# - a seed title (e.g. "ισχυς") may be listed too: the reviewer has the final say, and
+#   the build report lists which seed titles were excluded.
+#
+# Used via: build_similarity_profile ... --exclude-titles <this file>
+#
+# Review loop:
+# 1. build the profile (build_similarity_profile ...);
+# 2. a Greek-speaking reviewer reads the printed standard-title list (title, class,
+#    number of consultations);
+# 3. add each title that is wrongly treated as standard (generic but substantive
+#    titles such as "Σκοπός" or "Ορισμοί") to this file;
+# 4. rebuild with --exclude-titles <this file> --replace;
+# 5. repeat until the list is final, then commit the final file so the review is kept.
+#
+# No titles yet.
