@@ -20,6 +20,7 @@ Order of operations (spec §6.5), fixed:
    compared with the unrounded score;
 7. sort by (-score, article_id), per-group cap (ungrouped not capped), top k.
 """
+import logging
 from dataclasses import dataclass
 from typing import Optional
 
@@ -27,6 +28,8 @@ import numpy as np
 
 from topic_extraction.models import ArticleSimilarity, ArticleTopic, Topic
 from topic_extraction.similarity_profile import get_active_profile
+
+logger = logging.getLogger(__name__)
 
 Z_POOL_MIN = 10
 
@@ -118,6 +121,15 @@ def find_similar(
         source_centred = profile.center(source_raw)
         source_standard = bool(profile.standard_mask(
             source_centred, [source.title_key], [source.title_key_version])[0])
+
+    # A candidate whose vector length differs from the source's cannot be
+    # compared (and a multiple of d would reshape into silently wrong rows).
+    matching = [c for c in candidates if len(c.vector) == d]
+    if len(matching) != len(candidates):
+        logger.warning(
+            'find_similar: skipped %d candidate(s) whose vector length differs '
+            'from the source vector length', len(candidates) - len(matching))
+        candidates = matching
 
     # The threshold of step 6, known now so the early returns report it too.
     threshold = _threshold(options, profile)

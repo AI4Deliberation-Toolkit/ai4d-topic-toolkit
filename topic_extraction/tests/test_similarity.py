@@ -127,6 +127,33 @@ class FindSimilarHappyPathTest(TestCase):
             self.assertLessEqual(len(decimals), 4, f'more than 4 decimals: {value}')
 
 
+class VectorLengthGuardTest(TestCase):
+    LOGGER = 'topic_extraction.similarity'
+
+    def test_mismatched_candidates_excluded_others_scored(self):
+        _row('src', [1.0, 0.0, 0.0])
+        _row('near', [0.9, 0.1, 0.0])
+        _row('longer', [1.0, 0.0, 0.0, 0.0])
+        _row('double', [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+        _row('far', [0.0, 1.0, 0.0])
+        with self.assertLogs(self.LOGGER, level='WARNING') as cm:
+            response = find_similar('opengov', 'src', SimilarOptions(k=10))
+        self.assertEqual(_ids(response), ['near', 'far'])
+        self.assertAlmostEqual(response.results[0].score, 0.9939, places=4)
+        self.assertEqual(len(cm.records), 1)
+        message = cm.records[0].getMessage()
+        self.assertIn('2', message)
+        for leaked in ('longer', 'double', 'near', 'src'):
+            self.assertNotIn(leaked, message)
+
+    def test_all_mismatched_gives_empty_results(self):
+        _row('src', [1.0, 0.0, 0.0])
+        _row('longer', [1.0, 0.0, 0.0, 0.0])
+        with self.assertLogs(self.LOGGER, level='WARNING'):
+            response = find_similar('opengov', 'src')
+        self.assertEqual(response.results, [])
+
+
 class FindSimilarMissingSourceTest(TestCase):
     def test_raises_source_not_found(self):
         with self.assertRaises(SourceNotFoundError):
