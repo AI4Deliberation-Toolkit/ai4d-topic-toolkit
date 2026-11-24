@@ -50,6 +50,7 @@ Thumbs.db
 
 # Project-local docs and data (never shipped in the image)
 .claude/
+.superpowers/
 CLAUDE.md
 CLAUDE.local.md
 *.local.md
