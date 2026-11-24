@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 
 import numpy as np
+from django.db import transaction
+from django.utils import timezone
 
 from topic_extraction.models import SimilarityProfile
 from topic_extraction.similarity_titles import hash_title
@@ -83,3 +85,63 @@ def get_active_profile(language, model_name, method):
         language=language, model_name=model_name, method=method, is_active=True,
     ).first()
     return AppliedProfile.from_model(profile) if profile else None
+
+
+class ProfileActivationError(Exception):
+    """The requested activation is not allowed (the command turns it into CommandError)."""
+
+
+def _percentile_keys(profile):
+    return set(((profile.calibration or {}).get('percentiles') or {}).keys())
+
+
+def _check_percentile(profile, value):
+    if value not in _percentile_keys(profile):
+        valid = ', '.join(sorted(_percentile_keys(profile))) or 'none'
+        raise ProfileActivationError(
+            f'default percentile {value!r} is not in the calibration of {profile.name!r} '
+            f'(valid: {valid})')
+
+
+def activate_profile(name, default_percentile=None, clear_default=False):
+    """Make `name` the active profile of its (language, model_name, method).
+
+    One transaction. The outgoing active row is locked, deactivated (saved) first, then
+    the new one is activated and stamped reviewed. An outgoing profile that carries a
+    default percentile blocks the swap unless the caller states a percentile or clears it.
+    """
+    if default_percentile is not None and clear_default:
+        raise ProfileActivationError('default_percentile and clear_default are mutually exclusive')
+    with transaction.atomic():
+        try:
+            profile = SimilarityProfile.objects.get(name=name)
+        except SimilarityProfile.DoesNotExist:
+            raise ProfileActivationError(f'no similarity profile named {name!r}')
+        if default_percentile is not None:
+            _check_percentile(profile, default_percentile)
+        outgoing = SimilarityProfile.objects.select_for_update().filter(
+            language=profile.language, model_name=profile.model_name,
+            method=profile.method, is_active=True).first()
+        if outgoing is not None and outgoing.pk == profile.pk:
+            if default_percentile is not None or clear_default:
+                profile.default_percentile = None if clear_default else default_percentile
+                profile.save(update_fields=['default_percentile'])
+            return profile
+        if (outgoing is not None and outgoing.default_percentile
+                and default_percentile is None and not clear_default):
+            raise ProfileActivationError(
+                f'the active profile {outgoing.name!r} has default percentile '
+                f'{outgoing.default_percentile!r}; state the new default explicitly '
+                '(a percentile) or clear it, so the swap does not silently change what '
+                'the gateway sees')
+        if outgoing is not None:
+            outgoing.is_active = False
+            outgoing.save(update_fields=['is_active'])
+        profile.is_active = True
+        profile.reviewed_at = timezone.now()
+        if clear_default:
+            profile.default_percentile = None
+        elif default_percentile is not None:
+            profile.default_percentile = default_percentile
+        profile.save()
+        return profile
