@@ -345,6 +345,28 @@ class ArticleSimilarityViewTest(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual([x['article_id'] for x in r.json()['results']], ['c2'])
 
+    def _options_passed(self, query):
+        from topic_extraction.similarity import SimilarityResponse
+        empty = SimilarityResponse(
+            results=[], profile=None, source_standard_clause=False, threshold=None)
+        with patch('topic_extraction.views.find_similar',
+                   return_value=empty) as mock_find:
+            response = self._get(query)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(mock_find.call_count, 1)
+        return mock_find.call_args.args[2]
+
+    def test_switch_flags_reach_find_similar_only_on_exact_true(self):
+        for flag in ('include_standard_clauses', 'no_threshold', 'raw'):
+            with self.subTest(flag=flag, value='true'):
+                self.assertIs(getattr(self._options_passed(f'{flag}=true'), flag), True)
+            with self.subTest(flag=flag, value='absent'):
+                self.assertIs(getattr(self._options_passed(''), flag), False)
+            for value in ('True', '1'):
+                with self.subTest(flag=flag, value=value):
+                    self.assertIs(
+                        getattr(self._options_passed(f'{flag}={value}'), flag), False)
+
     def test_max_per_group_validation(self):
         for value in ('0', '-1', 'x', '1.5', ''):
             r = self._get(f'max_per_group={value}')
