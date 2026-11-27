@@ -19,4 +19,22 @@
 # 4. rebuild with --exclude-titles <this file> --replace;
 # 5. repeat until the list is final, then commit the final file so the review is kept.
 #
-# No titles yet.
+# Review 2026-11-27 (profile el-mpnet-body-20261127, body-only, opengov corpus):
+# these titles recur across many consultations, but their content differs from bill to
+# bill (low centroid recall), so they stay normal articles. Kept as standard: the seed
+# classes, "γενικες διαταξεις", "λοιπες διαταξεις" and "παραρτηματα".
+σκοπος
+αντικειμενο
+ορισμοι
+πεδιο εφαρμογης
+αντικειμενο και πεδιο εφαρμογης
+γενικες αρχες
+κυρωσεις
+διοικητικες κυρωσεις
+ποινικες κυρωσεις
+διοικητικο συμβουλιο
+οργανα διοικησης
+αρμοδιοτητες
+αρμοδιες αρχες
+ποροι
+προσωπικο
